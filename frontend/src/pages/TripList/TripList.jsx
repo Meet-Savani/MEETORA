@@ -10,6 +10,7 @@ import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { calculateBookingNights } from '../../utils/bookingHelper';
 import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 const TripList = () => {
     const userId = useSelector((state) => state.user.user?._id);
@@ -250,7 +251,7 @@ const TripList = () => {
                         <div class="detail-block" style="text-align: right;">
                             <h3>Booking Summary</h3>
                             <p><strong>Invoice ID:</strong> ${trip.invoiceRef || ('INV-' + trip._id.toString().slice(-6).toUpperCase())}</p>
-                            <p><strong>Date Issued:</strong> ${new Date(trip.createdAt || Date.now()).toLocaleDateString()}</p>
+                            <p><strong>Date Issued:</strong> ${formatDateDDMMYYYY(trip.createdAt || Date.now())}</p>
                             <p><strong>Reference ID:</strong> ${trip.paymentId || ('PAY-' + trip._id.toString().slice(-8).toUpperCase())}</p>
                         </div>
                     </div>
@@ -274,8 +275,8 @@ const TripList = () => {
                         </div>
                         <div class="detail-block" style="text-align: right;">
                             <h3>Stay Dates</h3>
-                            <p><strong>Check-In:</strong> ${new Date(trip.startDate).toLocaleDateString()}</p>
-                            <p><strong>Check-Out:</strong> ${new Date(trip.endDate).toLocaleDateString()}</p>
+                            <p><strong>Check-In:</strong> ${formatDateDDMMYYYY(trip.startDate)}</p>
+                            <p><strong>Check-Out:</strong> ${formatDateDDMMYYYY(trip.endDate)}</p>
                             <p><strong>Total Nights:</strong> ${nights} Night${nights > 1 ? 's' : ''}</p>
                         </div>
                     </div>
@@ -432,7 +433,7 @@ const TripList = () => {
                                     <div className="dates-info">
                                         <CalendarMonth sx={{ fontSize: "16px", color: "var(--text-color)" }} />
                                         <span>
-                                            {new Date(startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} - {new Date(endDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} ({trip.dayCount || Math.max(1, Math.round((new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24)))} {(trip.dayCount || Math.max(1, Math.round((new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24)))) > 1 ? 'nights' : 'night'})
+                                            {formatDateDDMMYYYY(startDate)} - {formatDateDDMMYYYY(endDate)} ({trip.dayCount || Math.max(1, Math.round((new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24)))} {(trip.dayCount || Math.max(1, Math.round((new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24)))) > 1 ? 'nights' : 'night'})
                                         </span>
                                     </div>
 

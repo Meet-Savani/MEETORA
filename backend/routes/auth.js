@@ -7,18 +7,22 @@ const User = require('../models/User.model');
 const { uploadToCloudinary } = require('../utils/cloudinary');
 const { authenticate } = require('../middleware/auth');
 
-const JWT_EXPIRES_IN = '30d';
-const COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const JWT_EXPIRES_IN = '7d';
+const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
-const setAuthCookie = (res, token) => {
-    const isProd = process.env.NODE_ENV === 'production';
-    res.cookie('meetora_token', token, {
+const getAuthCookieOptions = (req) => {
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    return {
         httpOnly: true,
-        secure: isProd,
-        sameSite: isProd ? 'none' : 'lax',
+        secure: isHttps,
+        sameSite: isHttps ? 'none' : 'lax',
         maxAge: COOKIE_MAX_AGE_MS,
         path: '/',
-    });
+    };
+};
+
+const setAuthCookie = (req, res, token) => {
+    res.cookie('meetora_token', token, getAuthCookieOptions(req));
 };
 
 // USER REGISTER 
@@ -64,7 +68,7 @@ router.post("/register", async (req, res) => {
         const token = jwt.sign({ id: newUser._id }, process.env.JWT_SECRET_KEY, {
             expiresIn: JWT_EXPIRES_IN,
         });
-        setAuthCookie(res, token);
+        setAuthCookie(req, res, token);
         const userObj = newUser.toObject();
         delete userObj.password;
 
@@ -104,7 +108,7 @@ router.post("/login", async (req, res) => {
         const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET_KEY, {
             expiresIn: JWT_EXPIRES_IN,
         });
-        setAuthCookie(res, token);
+        setAuthCookie(req, res, token);
         const userObj = user.toObject();
         delete userObj.password;
 
@@ -118,7 +122,7 @@ router.post("/login", async (req, res) => {
 // SESSION RESTORE
 router.get("/me", authenticate, async (req, res) => {
     try {
-        return res.status(200).json({ user: req.user });
+        return res.status(200).json({ user: req.user, token: req.token });
     } catch (error) {
         return res.status(500).json({ message: "Internal Server Error", error: error.message });
     }
@@ -126,13 +130,9 @@ router.get("/me", authenticate, async (req, res) => {
 
 // USER LOGOUT
 router.post("/logout", (req, res) => {
-    const isProd = process.env.NODE_ENV === 'production';
-    res.clearCookie('meetora_token', {
-        httpOnly: true,
-        secure: isProd,
-        sameSite: isProd ? 'none' : 'lax',
-        path: '/',
-    });
+    const opts = getAuthCookieOptions(req);
+    delete opts.maxAge;
+    res.clearCookie('meetora_token', opts);
     return res.status(200).json({ message: "Logged out successfully" });
 });
 

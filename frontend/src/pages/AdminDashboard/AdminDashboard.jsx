@@ -21,6 +21,7 @@ import { normalizeAmenities } from '../../utils/amenities';
 import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
 import { invalidateListingsClientCache } from '../../utils/listingsCache';
 import { calculateBookingNights } from '../../utils/bookingHelper';
+import { formatDateDDMMYYYY, formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
 
 const DonutChart = ({ data = [], colors = [] }) => {
     const [hoveredIdx, setHoveredIdx] = useState(null);
@@ -368,10 +369,12 @@ const AdminDashboard = () => {
 
     // Check if role is admin
     useEffect(() => {
-        if (!user || user.role !== 'admin') {
-            navigate('/');
+        if (!user) {
+            navigate('/login', { replace: true });
+        } else if (user.role !== 'admin') {
+            navigate('/', { replace: true });
         }
-    }, [user]);
+    }, [user, navigate]);
 
     const [loading, setLoading] = useState(true);
     const { tab } = useParams();
@@ -416,6 +419,7 @@ const AdminDashboard = () => {
     const [platformFeePercent, setPlatformFeePercent] = useState(5);
     const [hostFeePercent, setHostFeePercent] = useState(3);
     const [guestFeePercent, setGuestFeePercent] = useState(0);
+    const [feeHistory, setFeeHistory] = useState([]);
 
     // Reviews states
     const [reviews, setReviews] = useState([]);
@@ -574,6 +578,7 @@ const AdminDashboard = () => {
                     setPlatformFeePercent(s.platformFeePercent ?? 5);
                     setHostFeePercent(s.hostFeePercent ?? 3);
                     setGuestFeePercent(s.guestFeePercent ?? 0);
+                    setFeeHistory(Array.isArray(s.feeHistory) ? s.feeHistory : []);
                 }).catch(() => {}),
                 apiFetch('/admin/reviews').then(async (res) => {
                     if (!res?.ok) return;
@@ -679,6 +684,13 @@ const AdminDashboard = () => {
                 setUsers(prev => prev.map(u => (u._id === userId ? { ...u, ...(updatedUser || {}), role: targetRole, hostRequestStatus: targetRole === 'host' ? 'approved' : 'none' } : u)));
                 if (targetRole === 'host') {
                     setHostRequests(prev => prev.filter(r => r._id !== userId));
+                } else if (targetRole === 'user') {
+                    setProperties(prev => prev.map(p => {
+                        const creatorId = p.creator?._id?.toString() || p.creator?.toString();
+                        return creatorId === userId ? { ...p, isApproved: 'suspended' } : p;
+                    }));
+                    invalidateListingsClientCache();
+                    broadcastSync('PROPERTY_MODERATED', { creatorId: userId, isApproved: 'suspended' });
                 }
                 dispatch(setToast({ 
                     message: data.message || `Role for ${userName} changed to ${targetRole}.`, 
@@ -913,8 +925,12 @@ const AdminDashboard = () => {
                 hostFeePercent: parseFloat(hostFeePercent),
                 guestFeePercent: parseFloat(guestFeePercent)
             });
+            const data = await res.json();
             if (res.ok) {
-                dispatch(setToast({ message: "Settings updated successfully.", type: "success" }));
+                if (data?.settings) {
+                    setFeeHistory(Array.isArray(data.settings.feeHistory) ? data.settings.feeHistory : []);
+                }
+                dispatch(setToast({ message: data?.message || "Settings updated successfully.", type: "success" }));
                 fetchAllData();
             } else {
                 dispatch(setToast({ message: "Error updating settings.", type: "error" }));
@@ -1745,8 +1761,8 @@ const AdminDashboard = () => {
                                         if (s && e && !isNaN(s.getTime()) && !isNaN(e.getTime()) && e <= s) {
                                             e = new Date(s.getTime() + 86400000);
                                         }
-                                        const startDateStr = s && !isNaN(s.getTime()) ? s.toLocaleDateString() : 'N/A';
-                                        const endDateStr = e && !isNaN(e.getTime()) ? e.toLocaleDateString() : 'N/A';
+                                        const startDateStr = formatDateDDMMYYYY(s);
+                                        const endDateStr = formatDateDDMMYYYY(e);
                                         return (
                                             <div className="booking-property-cell">
                                                 <strong className="booking-property-title">{b.listingId?.title || 'Property Stay'}</strong>
@@ -1898,7 +1914,7 @@ const AdminDashboard = () => {
                                         { key: 'code', label: 'Code', sortable: true, render: (c) => <strong>{c.code}</strong> },
                                         { key: 'discountValue', label: 'Discount', sortable: true, render: (c) => c.discountType === 'percentage' ? `${c.discountValue}%` : `$${c.discountValue}` },
                                         { key: 'usageCount', label: 'Qty / Used', sortable: true, render: (c) => `${c.usageCount} / ${c.usageLimit || '∞'}` },
-                                        { key: 'startDate', label: 'Duration', sortable: true, render: (c) => `${new Date(c.startDate).toLocaleDateString()} - ${new Date(c.endDate).toLocaleDateString()}` },
+                                        { key: 'startDate', label: 'Duration', sortable: true, render: (c) => `${formatDateDDMMYYYY(c.startDate)} - ${formatDateDDMMYYYY(c.endDate)}` },
                                         { key: 'isActive', label: 'Status', sortable: true, render: (c) => {
                                             const now = new Date();
                                             const parseLocalDay = (val, endOfDay) => {
@@ -1972,7 +1988,7 @@ const AdminDashboard = () => {
                 {activeTab === "commission" && (
                     <div className="tab-view commission-tab">
                         <h1>Commission Fees Configuration</h1>
-                        <p className="subtitle" style={{ color: 'var(--secondary-text-color)', marginBottom: '30px' }}>Adjust global fee rates. These will apply to all future reservations and payout calculations.</p>
+                        <p className="subtitle" style={{ color: 'var(--secondary-text-color)', marginBottom: '30px' }}>Adjust fee rates effective from now onward. Existing reservations keep the rates active when they were booked.</p>
 
                         <div className="card-inner" style={{ padding: '28px', borderRadius: '16px', background: 'var(--card-bg, #fff)', border: '1px solid var(--border-color, #edf2f7)', maxWidth: '600px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
                             <h3>Platform Fee Structure</h3>
@@ -2041,6 +2057,43 @@ const AdminDashboard = () => {
                                     Save Changes
                                 </button>
                             </form>
+
+                            {feeHistory.length > 0 && (
+                                <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--border-color, #edf2f7)' }}>
+                                    <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: 700, color: 'var(--text-color)' }}>
+                                        Rate Schedule History
+                                    </h4>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                        {[...feeHistory]
+                                            .sort((a, b) => new Date(b.effectiveFrom) - new Date(a.effectiveFrom))
+                                            .map((entry, idx) => (
+                                                <div
+                                                    key={entry._id || idx}
+                                                    style={{
+                                                        display: 'flex',
+                                                        justifyContent: 'space-between',
+                                                        alignItems: 'center',
+                                                        flexWrap: 'wrap',
+                                                        gap: '8px',
+                                                        padding: '10px 12px',
+                                                        borderRadius: '10px',
+                                                        background: 'var(--input-bg, #f8fafc)',
+                                                        border: '1px solid var(--border-color, #e2e8f0)',
+                                                        fontSize: '12.5px',
+                                                    }}
+                                                >
+                                                    <span style={{ fontWeight: 700, color: idx === 0 ? 'var(--primary-color, #22c55e)' : 'var(--secondary-text-color)' }}>
+                                                        {idx === 0 ? 'Active from ' : 'Effective from '}
+                                                        {formatDateTimeDDMMYYYY(entry.effectiveFrom)}
+                                                    </span>
+                                                    <span style={{ color: 'var(--text-color)', fontWeight: 600 }}>
+                                                        Platform: {entry.platformFeePercent}% · Host: {entry.hostFeePercent}% · Guest: {entry.guestFeePercent}%
+                                                    </span>
+                                                </div>
+                                            ))}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </div>
                 )}
@@ -2088,7 +2141,7 @@ const AdminDashboard = () => {
                                         </div>
                                     );
                                 }},
-                                { key: 'createdAt', label: 'Date', sortable: true, render: (r) => new Date(r.createdAt).toLocaleDateString() },
+                                { key: 'createdAt', label: 'Date', sortable: true, render: (r) => formatDateDDMMYYYY(r.createdAt) },
                                 { key: 'actions', label: 'Actions', render: (r) => (
                                     <div className="table-actions">
                                         <button 
@@ -2150,7 +2203,7 @@ const AdminDashboard = () => {
                                         {rep.status.toUpperCase()}
                                     </span>
                                 )},
-                                { key: 'createdAt', label: 'Reported On', sortable: true, render: (rep) => new Date(rep.createdAt).toLocaleDateString() },
+                                { key: 'createdAt', label: 'Reported On', sortable: true, render: (rep) => formatDateDDMMYYYY(rep.createdAt) },
                                 { key: 'actions', label: 'Actions', render: (rep) => (
                                     <div className="table-actions">
                                         {rep.status === 'pending' ? (
@@ -2501,7 +2554,7 @@ const AdminDashboard = () => {
                                                     <div className="stat-val">${Number(activeYearSummary.revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                                 </div>
                                                 <div className="income-stat-box fee">
-                                                    <div className="stat-label">Platform Fee (5%)</div>
+                                                    <div className="stat-label">Platform Fee</div>
                                                     <div className="stat-val">-${Number(activeYearSummary.fee || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                                 </div>
                                                 <div className="income-stat-box net">
@@ -2595,7 +2648,7 @@ const AdminDashboard = () => {
                 message={
                     roleModalState.targetRole === 'host'
                         ? `Are you sure you want to promote ${roleModalState.userName} from USER to HOST? They will be granted permissions to list and manage properties.`
-                        : `Are you sure you want to convert ${roleModalState.userName} from HOST to regular USER? Their hosting privileges will be revoked.`
+                        : `Are you sure you want to convert ${roleModalState.userName} from HOST to regular USER? Their hosting privileges will be revoked and all of their properties will be suspended.`
                 }
                 type="confirm"
                 onConfirm={confirmRoleChange}
@@ -2647,7 +2700,7 @@ const AdminDashboard = () => {
                             <strong>Guest:</strong> {viewReview?.customerId?.firstName} {viewReview?.customerId?.lastName} ({viewReview?.customerId?.email})
                         </div>
                         <div>
-                            <strong>Date:</strong> {new Date(viewReview?.createdAt || Date.now()).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}
+                            <strong>Date:</strong> {formatDateDDMMYYYY(viewReview?.createdAt || Date.now())}
                         </div>
                     </div>
 

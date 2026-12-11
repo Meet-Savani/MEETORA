@@ -8,6 +8,7 @@ import useCurrency from '../../hooks/useCurrency';
 import { apiPatch } from '../../utils/api';
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 const ListingCard = ({
     listingId, creator, listingPhotoPaths, city, province, country, category, type, price, title, isFeatured, startDate, endDate, totalPrice, booking,
@@ -207,7 +208,7 @@ const ListingCard = ({
                 </>
             ) : (
                 <>
-                    <p>{startDate} - {endDate}</p>
+                    <p>{formatDateDDMMYYYY(startDate)} - {formatDateDDMMYYYY(endDate)}</p>
                     <p><span>{formatPrice(totalPrice)}</span> total</p>
                 </>
             )}

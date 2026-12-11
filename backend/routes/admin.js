@@ -15,6 +15,8 @@ const { isAdmin } = require('../middleware/authorize');
 const { logAdminAction } = require('../middleware/auditLog');
 const { invalidateListingsCache } = require('../utils/listingsCache');
 const { parseCouponDay, cleanupExpiredCoupons } = require('../utils/couponHelper');
+const { ensureFeeHistorySeeded, computeBookingFees } = require('../utils/commissionHelper');
+const { formatDateDDMMYYYY } = require('../utils/dateFormat');
 
 router.use(authenticate, isAdmin);
 
@@ -34,11 +36,16 @@ router.get("/stats", async (req, res) => {
         const activeHostsCount = uniqueCreators.length;
         const totalProperties = await Listing.countDocuments({});
 
-        // Calculate Revenue Analytics
-        const bookings = await Booking.find({ status: { $nin: ["cancelled", "rejected"] } });
-        const totalRevenue = bookings.reduce((sum, b) => sum + (b.totalPrice || 0), 0);
-        const hostFeesCollected = bookings.reduce((sum, b) => sum + (b.hostFeeAmount || Math.round((b.totalPrice || 0) * 0.03)), 0);
-        const netIncome = totalRevenue - hostFeesCollected;
+        // Calculate Revenue Analytics using time-locked booking fees / historical Settings
+        const [bookings, settingsDoc] = await Promise.all([
+            Booking.find({ status: { $nin: ["cancelled", "rejected"] } }),
+            Settings.findOne().lean(),
+        ]);
+        const settings = settingsDoc || { platformFeePercent: 5, hostFeePercent: 3, guestFeePercent: 0 };
+        const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+        const totalRevenue = round2(bookings.reduce((sum, b) => sum + (b.totalPrice || 0), 0));
+        const hostFeesCollected = round2(bookings.reduce((sum, b) => sum + computeBookingFees(b, settings).hostFeeAmount, 0));
+        const netIncome = round2(totalRevenue - hostFeesCollected);
 
         // Group revenue by category for charts
         const properties = await Listing.find({});
@@ -66,8 +73,8 @@ router.get("/stats", async (req, res) => {
             const yr = isNaN(date.getTime()) ? currentYear : date.getFullYear();
             const m = isNaN(date.getTime()) ? 0 : date.getMonth();
             const gross = b.totalPrice || 0;
-            const fee = b.hostFeeAmount || Math.round(gross * 0.03);
-            const net = gross - fee;
+            const fee = computeBookingFees(b, settings).hostFeeAmount;
+            const net = round2(gross - fee);
 
             if (!monthlyStatsByYear[yr]) {
                 monthlyStatsByYear[yr] = Array(12).fill(0).map((_, i) => ({
@@ -173,8 +180,8 @@ router.get("/stats", async (req, res) => {
         const revenueToday = bookingsToday.reduce((s, b) => s + (b.totalPrice || 0), 0);
         const revenueYesterday = bookingsYesterday.reduce((s, b) => s + (b.totalPrice || 0), 0);
 
-        const netIncomeThisWeek = bookingsThisWeek.reduce((s, b) => s + ((b.totalPrice || 0) - (b.hostFeeAmount || Math.round((b.totalPrice || 0) * 0.03))), 0);
-        const netIncomeLastWeek = bookingsLastWeek.reduce((s, b) => s + ((b.totalPrice || 0) - (b.hostFeeAmount || Math.round((b.totalPrice || 0) * 0.03))), 0);
+        const netIncomeThisWeek = bookingsThisWeek.reduce((s, b) => s + ((b.totalPrice || 0) - computeBookingFees(b, settings).hostFeeAmount), 0);
+        const netIncomeLastWeek = bookingsLastWeek.reduce((s, b) => s + ((b.totalPrice || 0) - computeBookingFees(b, settings).hostFeeAmount), 0);
 
         const growthStats = {
             users: { weekly: calcGrowth(usersThisWeek, usersLastWeek), monthly: calcGrowth(usersThisMonth, usersLastMonth), thisWeek: usersThisWeek },
@@ -287,6 +294,16 @@ router.patch("/users/:userId/role", logAdminAction('UPDATE_USER_ROLE', 'user'), 
 
         await user.save();
 
+        let suspendedPropertiesCount = 0;
+        if (role === "user" && previousRole === "host") {
+            const suspendResult = await Listing.updateMany(
+                { creator: user._id },
+                { $set: { isApproved: "suspended" } }
+            );
+            suspendedPropertiesCount = suspendResult.modifiedCount || 0;
+            invalidateListingsCache();
+        }
+
         // Craft tailored notification
         let notifTitle = "Account Role Updated";
         let notifMessage = `Your account role has been updated to '${role}' by the administrator.`;
@@ -298,7 +315,7 @@ router.patch("/users/:userId/role", logAdminAction('UPDATE_USER_ROLE', 'user'), 
             notifType = "promo";
         } else if (role === "user" && previousRole === "host") {
             notifTitle = "Host Status Updated";
-            notifMessage = "Your account has been switched from Host to regular User by the administrator.";
+            notifMessage = "Your account has been switched from Host to regular User by the administrator. All of your properties have been suspended.";
             notifType = "system";
         }
 
@@ -313,8 +330,11 @@ router.patch("/users/:userId/role", logAdminAction('UPDATE_USER_ROLE', 'user'), 
         delete userObj.password;
 
         return res.status(200).json({ 
-            user: userObj, 
-            message: `User role successfully changed from '${previousRole}' to '${role}'.` 
+            user: userObj,
+            suspendedPropertiesCount,
+            message: role === "user" && previousRole === "host"
+                ? `User role changed from 'host' to 'user' and all properties (${suspendedPropertiesCount}) have been suspended.`
+                : `User role successfully changed from '${previousRole}' to '${role}'.` 
         });
     } catch (error) {
         console.error("Error updating user role:", error);
@@ -332,6 +352,8 @@ router.patch("/users/:userId/verify", logAdminAction('TOGGLE_USER_ROLE', 'user')
         if (!user) {
             return res.status(404).json({ message: "User not found." });
         }
+
+        const previousRole = user.role;
 
         // If target role is explicitly provided, validate and apply
         if (targetRole && ["user", "host", "admin"].includes(targetRole)) {
@@ -353,12 +375,22 @@ router.patch("/users/:userId/verify", logAdminAction('TOGGLE_USER_ROLE', 'user')
 
         await user.save();
 
+        if (user.role === "user" && previousRole === "host") {
+            await Listing.updateMany(
+                { creator: user._id },
+                { $set: { isApproved: "suspended" } }
+            );
+            invalidateListingsCache();
+        }
+
         await Notification.create({
             userId: user._id,
             title: user.role === "host" ? "You are now a Host!" : "Account Role Updated",
             message: user.role === "host"
                 ? "Congratulations! You have been promoted to Host status by the administrator."
-                : "Your account role has been updated to User by the administrator.",
+                : previousRole === "host"
+                    ? "Your account role has been updated to User by the administrator. All of your properties have been suspended."
+                    : "Your account role has been updated to User by the administrator.",
             type: user.role === "host" ? "promo" : "system"
         });
 
@@ -501,7 +533,7 @@ router.patch("/bookings/:bookingId/refund", logAdminAction('REFUND', 'booking'),
         await Notification.create({
             userId: booking.hostId,
             title: "Booking Refunded by Administrator",
-            message: `The booking for ${booking.listingId?.title} from ${booking.startDate} to ${booking.endDate} has been refunded by administration.`,
+            message: `The booking for ${booking.listingId?.title} from ${formatDateDDMMYYYY(booking.startDate)} to ${formatDateDDMMYYYY(booking.endDate)} has been refunded by administration.`,
             type: "booking"
         });
 
@@ -517,7 +549,15 @@ router.get("/settings", async (req, res) => {
     try {
         let settings = await Settings.findOne();
         if (!settings) {
-            settings = new Settings({ platformFeePercent: 5, hostFeePercent: 3, guestFeePercent: 0 });
+            settings = new Settings({
+                platformFeePercent: 5,
+                hostFeePercent: 3,
+                guestFeePercent: 0,
+                feeHistory: [{ platformFeePercent: 5, hostFeePercent: 3, guestFeePercent: 0, effectiveFrom: new Date() }],
+            });
+            await settings.save();
+        } else if (!Array.isArray(settings.feeHistory) || settings.feeHistory.length === 0) {
+            settings.feeHistory = ensureFeeHistorySeeded(settings);
             await settings.save();
         }
         return res.status(200).json({ settings });
@@ -527,7 +567,7 @@ router.get("/settings", async (req, res) => {
     }
 });
 
-// 10. Update Platform Settings
+// 10. Update Platform Settings (appends time-effective rates without altering historical bookings)
 router.put("/settings", logAdminAction('UPDATE_SETTINGS', 'settings'), async (req, res) => {
     try {
         const { platformFeePercent, hostFeePercent, guestFeePercent } = req.body;
@@ -536,13 +576,39 @@ router.put("/settings", logAdminAction('UPDATE_SETTINGS', 'settings'), async (re
         if (!settings) {
             settings = new Settings();
         }
-        
-        if (platformFeePercent !== undefined) settings.platformFeePercent = platformFeePercent;
-        if (hostFeePercent !== undefined) settings.hostFeePercent = hostFeePercent;
-        if (guestFeePercent !== undefined) settings.guestFeePercent = guestFeePercent;
+
+        // Preserve prior baseline rates in feeHistory before applying the new rates
+        if (!Array.isArray(settings.feeHistory) || settings.feeHistory.length === 0) {
+            settings.feeHistory = ensureFeeHistorySeeded(settings);
+        }
+
+        const nextPlatform = platformFeePercent !== undefined ? Number(platformFeePercent) : Number(settings.platformFeePercent ?? 5);
+        const nextHost = hostFeePercent !== undefined ? Number(hostFeePercent) : Number(settings.hostFeePercent ?? 3);
+        const nextGuest = guestFeePercent !== undefined ? Number(guestFeePercent) : Number(settings.guestFeePercent ?? 0);
+
+        const changed =
+            nextPlatform !== Number(settings.platformFeePercent) ||
+            nextHost !== Number(settings.hostFeePercent) ||
+            nextGuest !== Number(settings.guestFeePercent);
+
+        settings.platformFeePercent = nextPlatform;
+        settings.hostFeePercent = nextHost;
+        settings.guestFeePercent = nextGuest;
+
+        if (changed) {
+            settings.feeHistory.push({
+                platformFeePercent: nextPlatform,
+                hostFeePercent: nextHost,
+                guestFeePercent: nextGuest,
+                effectiveFrom: new Date(),
+            });
+        }
         
         await settings.save();
-        return res.status(200).json({ settings, message: "Settings updated successfully." });
+        return res.status(200).json({
+            settings,
+            message: "Commission settings updated for bookings from now onward. Previous bookings retain their original rates.",
+        });
     } catch (error) {
         console.log(error);
         return res.status(500).json({ message: "Internal Server Error", error: error.message });
@@ -938,18 +1004,10 @@ router.get("/host-earnings", async (req, res) => {
                 taxAmount = Math.max(0, round2(totalPrice - netRent));
             }
 
-            const platformFeeRate = b.platformFeeRate !== undefined && b.platformFeeRate !== null ? Number(b.platformFeeRate) : Number(settings.platformFeePercent ?? 5);
-            const hostFeeRate = b.hostFeeRate !== undefined && b.hostFeeRate !== null ? Number(b.hostFeeRate) : Number(settings.hostFeePercent ?? 3);
-
-            const platformFeeAmount = b.platformFeeAmount !== undefined && b.platformFeeAmount !== null && Number(b.platformFeeAmount) > 0
-                ? Number(b.platformFeeAmount)
-                : round2(totalPrice * (platformFeeRate / 100));
-
-            const hostFeeAmount = b.hostFeeAmount !== undefined && b.hostFeeAmount !== null && Number(b.hostFeeAmount) > 0
-                ? Number(b.hostFeeAmount)
-                : round2(totalPrice * (hostFeeRate / 100));
-
-            const guestFeeAmount = Number(b.guestFeeAmount || 0);
+            const feeBreakdown = computeBookingFees(b, settings);
+            const platformFeeAmount = feeBreakdown.platformFeeAmount;
+            const hostFeeAmount = feeBreakdown.hostFeeAmount;
+            const guestFeeAmount = feeBreakdown.guestFeeAmount;
             const otherCharges = round2(hostFeeAmount + guestFeeAmount + extraSurcharge);
             const netHostIncome = Math.max(0, round2(totalPrice - platformFeeAmount - taxAmount - otherCharges));
 

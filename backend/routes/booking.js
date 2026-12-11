@@ -11,6 +11,8 @@ const { authenticate } = require('../middleware/auth');
 const { isBookingCustomer, isBookingHost, isBookingParticipant } = require('../middleware/authorize');
 const { autoCompleteBookings, calculateBookingNights } = require('../utils/bookingHelper');
 const { parseCouponDay } = require('../utils/couponHelper');
+const { getRatesForDate } = require('../utils/commissionHelper');
+const { formatDateDDMMYYYY } = require('../utils/dateFormat');
 
 // Helper to resolve accommodation image for PDF invoice with multi-layer fallback
 const resolveListingImageBuffer = async (listing) => {
@@ -245,18 +247,19 @@ router.post("/create", authenticate, async (req, res) => {
             ? Number(req.body.totalPrice)
             : calculatedTotalPrice;
 
-        let settings = await Settings.findOne();
+        let settings = await Settings.findOne().lean();
         if (!settings) {
             settings = { platformFeePercent: 5, hostFeePercent: 3, guestFeePercent: 0 };
         }
 
-        const hostFeeRate = settings.hostFeePercent;
-        const guestFeeRate = settings.guestFeePercent;
-        const platformFeeRate = settings.platformFeePercent;
+        const activeRates = getRatesForDate(settings, new Date());
+        const hostFeeRate = activeRates.hostFeePercent;
+        const guestFeeRate = activeRates.guestFeePercent;
+        const platformFeeRate = activeRates.platformFeePercent;
 
-        const hostFeeAmount = Math.round(totalPrice * (hostFeeRate / 100));
-        const guestFeeAmount = Math.round(totalPrice * (guestFeeRate / 100));
-        const platformFeeAmount = Math.round(totalPrice * (platformFeeRate / 100));
+        const hostFeeAmount = Math.round(totalPrice * (hostFeeRate / 100) * 100) / 100;
+        const guestFeeAmount = Math.round(totalPrice * (guestFeeRate / 100) * 100) / 100;
+        const platformFeeAmount = Math.round(totalPrice * (platformFeeRate / 100) * 100) / 100;
 
         const status = listing.bookingType === "request" ? "pending" : "accepted";
 
@@ -290,17 +293,19 @@ router.post("/create", authenticate, async (req, res) => {
         await newBooking.save();
 
         const promoText = couponCode ? ` (Coupon Applied: ${couponCode})` : "";
+        const formattedStart = formatDateDDMMYYYY(startDate);
+        const formattedEnd = formatDateDDMMYYYY(endDate);
         await Notification.create({
             userId: customerId,
             title: status === "accepted" ? "Booking Confirmed!" : "Booking Request Sent",
-            message: `Your booking for ${listing.title} from ${startDate} to ${endDate} has been created.${promoText}`,
+            message: `Your booking for ${listing.title} from ${formattedStart} to ${formattedEnd} has been created.${promoText}`,
             type: "booking"
         });
 
         await Notification.create({
             userId: hostId,
             title: status === "accepted" ? "New Booking Received" : "New Booking Request",
-            message: `${status === "accepted" ? "A booking" : "A reservation request"} has been placed for ${listing.title} from ${startDate} to ${endDate}.`,
+            message: `${status === "accepted" ? "A booking" : "A reservation request"} has been placed for ${listing.title} from ${formattedStart} to ${formattedEnd}.`,
             type: "booking"
         });
 
@@ -357,18 +362,21 @@ router.patch("/:bookingId/cancel", authenticate, isBookingParticipant, async (re
         }
         await booking.save();
 
+        const bookingStartFmt = formatDateDDMMYYYY(booking.startDate);
+        const bookingEndFmt = formatDateDDMMYYYY(booking.endDate);
+
         if (booking.cancelledBy === "host") {
             await Notification.create({
                 userId: customerIdStr,
                 title: "Reservation Cancelled by Host",
-                message: `Your reservation for ${booking.listingId?.title} from ${booking.startDate} to ${booking.endDate} was cancelled by the host. A full refund of $${booking.totalPrice} has been processed.`,
+                message: `Your reservation for ${booking.listingId?.title} from ${bookingStartFmt} to ${bookingEndFmt} was cancelled by the host. A full refund of $${booking.totalPrice} has been processed.`,
                 type: "payment"
             });
 
             await Notification.create({
                 userId: hostIdStr,
                 title: "Reservation Cancelled & Refunded",
-                message: `You cancelled the booking for ${booking.listingId?.title} (${booking.startDate} to ${booking.endDate}). Full refund of $${booking.totalPrice} has been issued to the guest.`,
+                message: `You cancelled the booking for ${booking.listingId?.title} (${bookingStartFmt} to ${bookingEndFmt}). Full refund of $${booking.totalPrice} has been issued to the guest.`,
                 type: "booking"
             });
 
@@ -384,7 +392,7 @@ router.patch("/:bookingId/cancel", authenticate, isBookingParticipant, async (re
             await Notification.create({
                 userId: hostIdStr,
                 title: "Booking Refunded by Administrator",
-                message: `The booking for ${booking.listingId?.title} from ${booking.startDate} to ${booking.endDate} has been refunded by administration.`,
+                message: `The booking for ${booking.listingId?.title} from ${bookingStartFmt} to ${bookingEndFmt} has been refunded by administration.`,
                 type: "booking"
             });
 
@@ -400,7 +408,7 @@ router.patch("/:bookingId/cancel", authenticate, isBookingParticipant, async (re
             await Notification.create({
                 userId: hostIdStr,
                 title: "Reservation Cancelled by Guest",
-                message: `The booking for ${booking.listingId?.title} from ${booking.startDate} to ${booking.endDate} was cancelled by the guest.`,
+                message: `The booking for ${booking.listingId?.title} from ${bookingStartFmt} to ${bookingEndFmt} was cancelled by the guest.`,
                 type: "booking"
             });
 
@@ -505,7 +513,7 @@ router.get("/:bookingId/invoice", authenticate, isBookingParticipant, async (req
 
         doc.fillColor("#475569").fontSize(9).font("Helvetica-Bold").text("INVOICE INFO", 350, detailsY + 15);
         doc.fillColor("#0f172a").fontSize(11).font("Helvetica-Bold").text(`Invoice Ref: ${invoiceRef}`, 350, detailsY + 28);
-        doc.fillColor("#475569").fontSize(10).font("Helvetica").text(`Date Issued: ${new Date(booking.createdAt).toLocaleDateString()}`, 350, detailsY + 43);
+        doc.fillColor("#475569").fontSize(10).font("Helvetica").text(`Date Issued: ${formatDateDDMMYYYY(booking.createdAt)}`, 350, detailsY + 43);
         doc.fillColor("#475569").fontSize(10).font("Helvetica").text(`Payment Ref: ${paymentRef}`, 350, detailsY + 56);
 
         const stayY = 205;
@@ -562,7 +570,7 @@ router.get("/:bookingId/invoice", authenticate, isBookingParticipant, async (req
         }
 
         doc.fillColor("#475569").fontSize(9).text("STAY SCHEDULE", 360, stayY + 15);
-        doc.fillColor("#0f172a").fontSize(11).text(`${sDate.toLocaleDateString()} - ${eDate.toLocaleDateString()}`, 360, stayY + 28);
+        doc.fillColor("#0f172a").fontSize(11).text(`${formatDateDDMMYYYY(sDate)} - ${formatDateDDMMYYYY(eDate)}`, 360, stayY + 28);
         doc.fillColor("#475569").fontSize(10).text(`Duration: ${nights} Night${nights > 1 ? 's' : ''}`, 360, stayY + 45);
 
         const tableTop = 315;

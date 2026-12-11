@@ -104,6 +104,7 @@ const RegisterPage = () => {
             
             const response = await fetch(`${BACKEND_BASE_URL}/auth/register`, {
                 method: "POST",
+                credentials: "include",
                 headers: {
                     "Content-Type": "application/json"
                 },

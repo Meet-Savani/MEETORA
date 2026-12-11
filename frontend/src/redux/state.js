@@ -1,5 +1,4 @@
 import { createSlice } from '@reduxjs/toolkit'
-import { REHYDRATE } from 'redux-persist'
 import { setAuthCookie, clearAuthCookie } from '../utils/authSession'
 
 const initialState = {
@@ -96,18 +95,6 @@ export const userSlice = createSlice({
             if (!state) return;
             state.toast = action.payload;
         }
-    },
-    extraReducers: (builder) => {
-        builder.addCase(REHYDRATE, (state) => {
-            if (state) {
-                // Guarantee transient feed/toast state is never stale upon rehydration
-                state.toast = null;
-                state.listings = [];
-                state.allListings = [];
-                state.listingsLoaded = false;
-                state.listingsLastFetched = 0;
-            }
-        });
     }
 })
 

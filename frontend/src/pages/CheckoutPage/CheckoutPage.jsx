@@ -10,6 +10,7 @@ import useCurrency from '../../hooks/useCurrency';
 import { apiPost, apiGet } from '../../utils/api';
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 const CheckoutPage = () => {
     const location = useLocation();
@@ -312,7 +313,7 @@ const CheckoutPage = () => {
                             <div>
                                 <p className="meta-label">Selected Dates</p>
                                 <p className="meta-value">
-                                    {new Date(bookingForm.startDate).toLocaleDateString()} - {new Date(bookingForm.endDate).toLocaleDateString()}
+                                    {formatDateDDMMYYYY(bookingForm.startDate)} - {formatDateDDMMYYYY(bookingForm.endDate)}
                                 </p>
                                 <p className="meta-subvalue">({bookingForm.dayCount} Nights stay)</p>
                             </div>

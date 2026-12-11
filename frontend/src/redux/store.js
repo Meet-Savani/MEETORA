@@ -13,6 +13,7 @@ import {
 import storage from "redux-persist/lib/storage";
 import state from "./state";
 import currencyReducer from './currencySlice';
+import { isTokenExpired, clearAuthCookie } from '../utils/authSession';
 
 // Strip transient UI, feed cache, and bulky user list arrays from persistent storage
 const userTransform = createTransform(
@@ -35,8 +36,14 @@ const userTransform = createTransform(
     },
     (outboundState) => {
         if (!outboundState) return outboundState;
+        const expired = Boolean(outboundState.token && isTokenExpired(outboundState.token));
+        if (expired) {
+            clearAuthCookie();
+        }
         return {
             ...outboundState,
+            user: expired ? null : outboundState.user,
+            token: expired ? null : outboundState.token,
             toast: null,
             listings: [],
             allListings: [],

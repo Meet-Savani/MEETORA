@@ -10,6 +10,7 @@ import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { setReservationList } from '../../redux/state';
 import { subscribeSync } from '../../utils/syncEvents';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 const HostDashboard = () => {
     const dispatch = useDispatch();
@@ -279,7 +280,7 @@ const HostDashboard = () => {
                                     <div className="b-details">
                                         <h4>{booking.listingId?.title}</h4>
                                         <p className="guest-name">Guest: {booking.customerId?.firstName} {booking.customerId?.lastName}</p>
-                                        <p className="stay-dates">{new Date(booking.startDate).toLocaleDateString()} - {new Date(booking.endDate).toLocaleDateString()}</p>
+                                        <p className="stay-dates">{formatDateDDMMYYYY(booking.startDate)} - {formatDateDDMMYYYY(booking.endDate)}</p>
                                     </div>
                                     <div className="b-right">
                                         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>

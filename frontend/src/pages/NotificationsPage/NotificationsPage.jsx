@@ -7,6 +7,7 @@ import { setToast } from '../../redux/state';
 import '../../styles/Notifications.scss';
 import { apiFetch, apiPatch, apiDelete } from '../../utils/api';
 import ConfirmationModal from '../../components/ConfirmationModal/ConfirmationModal';
+import { formatDateTimeDDMMYYYY } from '../../utils/dateFormat';
 
 const NotificationsPage = () => {
     const [loading, setLoading] = useState(true);
@@ -102,7 +103,7 @@ const NotificationsPage = () => {
                                         {!notif.isRead && <span className="unread-dot" title="Unread"></span>}
                                     </div>
                                     <span className="notif-time">
-                                        {new Date(notif.createdAt).toLocaleDateString()} {new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                        {formatDateTimeDDMMYYYY(notif.createdAt)}
                                     </span>
                                 </div>
                                 <p className="notif-message">{notif.message}</p>

@@ -13,6 +13,7 @@ import { apiFetch, apiPatch, openAuthenticatedPdf } from '../../utils/api';
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { calculateBookingNights } from '../../utils/bookingHelper';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
 
 const ReservationList = () => {
@@ -257,7 +258,7 @@ const ReservationList = () => {
                                         <span>
                                             {(() => {
                                                 const nights = calculateBookingNights(reservation);
-                                                return `${new Date(startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} - ${new Date(endDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} (${nights} ${nights > 1 ? 'nights' : 'night'})`;
+                                                return `${formatDateDDMMYYYY(startDate)} - ${formatDateDDMMYYYY(endDate)} (${nights} ${nights > 1 ? 'nights' : 'night'})`;
                                             })()}
                                         </span>
                                     </div>

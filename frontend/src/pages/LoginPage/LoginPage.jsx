@@ -37,6 +37,7 @@ const LoginPage = () => {
         try {
             const response = await fetch(`${BACKEND_BASE_URL}/auth/login`, {
                 method: "POST",
+                credentials: "include",
                 headers: {
                     "Content-Type": "application/json",
                 },
@@ -54,8 +55,11 @@ const LoginPage = () => {
                         token: data.token, 
                     })
                 );
-                const from = location.state?.from || (data.user.role === 'admin' ? "/admin/dashboard" : "/");
-                navigate(from, { replace: true });
+                const from = location.state?.from;
+                const targetPath = data.user.role === 'admin'
+                    ? "/admin/dashboard"
+                    : (from && !from.startsWith('/admin') ? from : "/");
+                navigate(targetPath, { replace: true });
             } else {
                 setError(data?.message || "Invalid email or password");
             }

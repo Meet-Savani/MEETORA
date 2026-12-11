@@ -19,6 +19,7 @@ import { apiFetch, apiPatch, apiPost, apiPut, apiDelete } from '../../utils/api'
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { normalizeAmenities } from '../../utils/amenities';
+import { formatDateDDMMYYYY } from '../../utils/dateFormat';
 
 const resolvePhotoUrl = (photo) => {
     return resolveImageUrl(photo, '/assets/default.jpg');
@@ -841,6 +842,7 @@ const ListingDetails = () => {
                                     minDate={today}
                                     maxDate={maxBookingDate}
                                     disabledDates={disabledDates}
+                                    dateDisplayFormat="dd/MM/yyyy"
                                 />
                             </div>
 
@@ -860,14 +862,14 @@ const ListingDetails = () => {
                                         <div className="date-field">
                                             <span className="date-label">Check-in</span>
                                             <span className="date-value">
-                                                {dateRange[0].startDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                                                {formatDateDDMMYYYY(dateRange[0].startDate)}
                                             </span>
                                         </div>
                                         <div className="date-arrow">→</div>
                                         <div className="date-field">
                                             <span className="date-label">Check-out</span>
                                             <span className="date-value">
-                                                {effectiveCheckoutDate.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                                                {formatDateDDMMYYYY(effectiveCheckoutDate)}
                                             </span>
                                         </div>
                                     </div>
@@ -931,11 +933,11 @@ const ListingDetails = () => {
                                         <div className="dates">
                                             <div>
                                                 <span className="label">Start:</span>
-                                                <span className="val">{dateRange[0].startDate.toLocaleDateString()}</span>
+                                                <span className="val">{formatDateDDMMYYYY(dateRange[0].startDate)}</span>
                                             </div>
                                             <div>
                                                 <span className="label">End:</span>
-                                                <span className="val">{dateRange[0].endDate.toLocaleDateString()}</span>
+                                                <span className="val">{formatDateDDMMYYYY(dateRange[0].endDate)}</span>
                                             </div>
                                         </div>
                                     </div>
@@ -990,12 +992,12 @@ const ListingDetails = () => {
                                             <div className="card-dates">
                                                 <div className="date-box">
                                                     <span className="label">START DATE</span>
-                                                    <span className="value">{new Date(range.startDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                                                    <span className="value">{formatDateDDMMYYYY(range.startDate)}</span>
                                                 </div>
                                                 <div className="date-divider">→</div>
                                                 <div className="date-box">
                                                     <span className="label">END DATE</span>
-                                                    <span className="value">{new Date(range.endDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                                                    <span className="value">{formatDateDDMMYYYY(range.endDate)}</span>
                                                 </div>
                                             </div>
                                             <div className="card-actions">
@@ -1063,7 +1065,7 @@ const ListingDetails = () => {
                                             />
                                             <div className="reviewer-info">
                                                 <h4 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: 'var(--text-color)' }}>{rev.customerId?.firstName || "Guest"} {rev.customerId?.lastName || ""}</h4>
-                                                <span className="review-date" style={{ fontSize: '12px', color: 'var(--secondary-text-color)' }}>{new Date(rev.createdAt).toLocaleDateString(undefined, { month: 'short', year: 'numeric' })}</span>
+                                                <span className="review-date" style={{ fontSize: '12px', color: 'var(--secondary-text-color)' }}>{formatDateDDMMYYYY(rev.createdAt)}</span>
                                             </div>
                                             <div className="review-stars" style={{ marginLeft: 'auto', display: 'flex', gap: '2px' }}>
                                                 {[1, 2, 3, 4, 5].map((num) => (

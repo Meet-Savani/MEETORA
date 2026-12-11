@@ -14,7 +14,7 @@ import { setLogin, setLogout, setUpdateUser, setToast } from './redux/state'
 import { store } from './redux/store'
 import { subscribeSync } from './utils/syncEvents'
 import { BACKEND_BASE_URL } from './config/constants'
-import { getAuthCookie, setAuthCookie, isCookieSessionExpiredOrCleared } from './utils/authSession'
+import { getAuthCookie, setAuthCookie, clearAuthCookie, isCookieSessionExpiredOrCleared, isTokenExpired } from './utils/authSession'
 
 // Eagerly import primary browsing pages to eliminate Suspense loader waterfalls on refresh/navigation
 import HomePage from './pages/HomePage/HomePage';
@@ -186,30 +186,77 @@ function App() {
       // Ignore storage errors
     }
 
-    // Keep persistent cookie & Redux session synchronized across page refreshes
+    // Keep persistent 7-day cookie & Redux session synchronized across page refreshes
     const persistedUserState = store.getState()?.user;
     const currentUser = persistedUserState?.user;
     const currentToken = persistedUserState?.token;
     const cookieToken = getAuthCookie();
+
     if (currentUser && currentToken) {
-      if (isCookieSessionExpiredOrCleared()) {
+      if (isTokenExpired(currentToken)) {
         dispatch(setLogout());
-      } else if (!cookieToken) {
-        setAuthCookie(currentToken);
+      } else if (isCookieSessionExpiredOrCleared(currentToken)) {
+        // Check if backend HttpOnly 7-day cookie is still valid before logging out
+        fetch(`${BACKEND_BASE_URL}/auth/me`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Accept: 'application/json' },
+        })
+          .then(async (res) => {
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.user) {
+                const activeToken = data.token || currentToken;
+                setAuthCookie(activeToken);
+                dispatch(setLogin({ user: data.user, token: activeToken }));
+              }
+            } else if (res.status === 401) {
+              dispatch(setLogout());
+            }
+          })
+          .catch(() => {});
+      } else {
+        if (!cookieToken) {
+          setAuthCookie(currentToken);
+        }
+        // Silently validate token against backend so expired (>7d) sessions auto log out
+        fetch(`${BACKEND_BASE_URL}/auth/me`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${currentToken}`, Accept: 'application/json' },
+        })
+          .then(async (res) => {
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.user) {
+                dispatch(setUpdateUser(data.user));
+              }
+            } else if (res.status === 401) {
+              dispatch(setLogout());
+              dispatch(setToast({ message: 'Session expired. Please log in again.', type: 'error' }));
+            }
+          })
+          .catch(() => {});
       }
     } else if (cookieToken) {
-      fetch(`${BACKEND_BASE_URL}/auth/me`, {
-        method: 'GET',
-        credentials: 'include',
-        headers: { Authorization: `Bearer ${cookieToken}`, Accept: 'application/json' },
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
-          if (data?.user) {
-            dispatch(setLogin({ user: data.user, token: cookieToken }));
-          }
+      if (isTokenExpired(cookieToken)) {
+        clearAuthCookie();
+      } else {
+        fetch(`${BACKEND_BASE_URL}/auth/me`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${cookieToken}`, Accept: 'application/json' },
         })
-        .catch(() => {});
+          .then((res) => (res.ok ? res.json() : res.status === 401 ? 'EXPIRED' : null))
+          .then((data) => {
+            if (data === 'EXPIRED') {
+              clearAuthCookie();
+            } else if (data?.user) {
+              dispatch(setLogin({ user: data.user, token: data.token || cookieToken }));
+            }
+          })
+          .catch(() => {});
+      }
     }
 
     dispatch(loadCurrencyFromStorage());
@@ -229,6 +276,11 @@ function App() {
     const sendHeartbeat = async () => {
       // Don't send heartbeat if tab is in the background
       if (typeof document !== 'undefined' && document.hidden) return;
+      const currentToken = store.getState()?.user?.token;
+      if (!currentToken || isTokenExpired(currentToken)) {
+        dispatch(setLogout());
+        return;
+      }
       try {
         const res = await apiPost(`/users/${userId}/heartbeat`, {});
         if (res.ok) {
