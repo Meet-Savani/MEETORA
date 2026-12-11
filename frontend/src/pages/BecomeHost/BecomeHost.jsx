@@ -8,7 +8,7 @@ import {
 import '../../styles/BecomeHost.scss';
 import { setUpdateUser, setToast } from '../../redux/state';
 import { apiFetch, apiPost } from '../../utils/api';
-import { broadcastSync } from '../../utils/syncEvents';
+import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
 
 const BENEFITS = [
     { icon: <TrendingUp />, title: 'Earn on your terms', desc: 'Set your own prices and availability.' },
@@ -37,6 +37,12 @@ const BecomeHost = () => {
     const [submitting, setSubmitting] = useState(false);
 
     useEffect(() => {
+        if (isHost) {
+            navigate('/create-listing', { replace: true });
+        }
+    }, [isHost, navigate]);
+
+    useEffect(() => {
         const fetchUserData = async () => {
             if (user?._id) {
                 try {
@@ -46,6 +52,9 @@ const BecomeHost = () => {
                         dispatch(setUpdateUser(data.user));
                         setPhone(data.user.phone || "");
                         setBio(data.user.bio || "");
+                        if (data.user.role === 'host') {
+                            navigate('/create-listing', { replace: true });
+                        }
                     }
                 } catch (err) {
                     console.error("Failed to fetch user status", err);
@@ -53,7 +62,18 @@ const BecomeHost = () => {
             }
         };
         fetchUserData();
-    }, [user?._id, dispatch]);
+
+        const unsubscribe = subscribeSync((event) => {
+            if (
+                (event?.type === 'HOST_STATUS_UPDATED' || event?.type === 'USER_ROLE_UPDATED') &&
+                (!event.payload?.userId || event.payload.userId === user?._id)
+            ) {
+                fetchUserData();
+            }
+        });
+
+        return () => unsubscribe();
+    }, [user?._id, dispatch, navigate]);
 
     const handleGetStarted = () => {
         if (!user) {

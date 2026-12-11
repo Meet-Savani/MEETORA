@@ -10,6 +10,7 @@ const fs = require('fs');
 const { authenticate } = require('../middleware/auth');
 const { isBookingCustomer, isBookingHost, isBookingParticipant } = require('../middleware/authorize');
 const { autoCompleteBookings, calculateBookingNights } = require('../utils/bookingHelper');
+const { parseCouponDay } = require('../utils/couponHelper');
 
 // Helper to resolve accommodation image for PDF invoice with multi-layer fallback
 const resolveListingImageBuffer = async (listing) => {
@@ -206,13 +207,15 @@ router.post("/create", authenticate, async (req, res) => {
             }
 
             const now = new Date();
-            const expDate = new Date(couponDoc.endDate);
-            expDate.setHours(23, 59, 59, 999);
-            const stDate = new Date(couponDoc.startDate);
-            stDate.setHours(0, 0, 0, 0);
+            const expDate = parseCouponDay(couponDoc.endDate, true);
+            const stDate = parseCouponDay(couponDoc.startDate, false);
 
-            if (now < stDate || now > expDate) {
-                return res.status(400).json({ message: "This promo code is not active or has expired." });
+            if (expDate && now > expDate) {
+                await Coupon.findByIdAndDelete(couponDoc._id);
+                return res.status(400).json({ message: "This promo code has expired." });
+            }
+            if (stDate && now < stDate) {
+                return res.status(400).json({ message: "This promo code is not active yet." });
             }
 
             if (couponDoc.usageLimit !== null && couponDoc.usageCount >= couponDoc.usageLimit) {
@@ -644,13 +647,15 @@ router.get("/coupons/validate/:code", authenticate, async (req, res) => {
         }
         
         const now = new Date();
-        const expDate = new Date(coupon.endDate);
-        expDate.setHours(23, 59, 59, 999);
-        const stDate = new Date(coupon.startDate);
-        stDate.setHours(0, 0, 0, 0);
+        const expDate = parseCouponDay(coupon.endDate, true);
+        const stDate = parseCouponDay(coupon.startDate, false);
 
-        if (now < stDate || now > expDate) {
-            return res.status(400).json({ message: "This promo code is not active or has expired." });
+        if (expDate && now > expDate) {
+            await Coupon.findByIdAndDelete(coupon._id);
+            return res.status(400).json({ message: "This promo code has expired." });
+        }
+        if (stDate && now < stDate) {
+            return res.status(400).json({ message: "This promo code is not active yet." });
         }
         
         if (coupon.usageLimit !== null && coupon.usageCount >= coupon.usageLimit) {

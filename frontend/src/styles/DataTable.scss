@@ -252,6 +252,7 @@
     &.closed { background: rgba(107, 114, 128, 0.12); color: #64748b; }
     &.dismissed { background: rgba(107, 114, 128, 0.12); color: #6b7280; }
     &.active-coupon { background: rgba(34, 197, 94, 0.12); color: #16a34a; }
+    &.scheduled-coupon { background: rgba(59, 130, 246, 0.12); color: #2563eb; }
     &.inactive-coupon { background: rgba(239, 68, 68, 0.12); color: #dc2626; }
 
     body[data-theme='dark'] & {
@@ -260,6 +261,7 @@
         &.closed { color: #9cb0a4; background: rgba(156, 176, 164, 0.15); }
         &.dismissed { color: #9cb0a4; background: rgba(156, 176, 164, 0.15); }
         &.active-coupon { color: #4ade80; background: rgba(34, 197, 94, 0.2); }
+        &.scheduled-coupon { color: #60a5fa; background: rgba(59, 130, 246, 0.2); }
         &.inactive-coupon { color: #f87171; background: rgba(239, 68, 68, 0.2); }
     }
 }

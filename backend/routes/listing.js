@@ -10,6 +10,9 @@ const Notification = require('../models/Notification.model');
 const { authenticate, optionalAuth } = require('../middleware/auth');
 const { authorize, isListingOwner } = require('../middleware/authorize');
 const { uploadMultipleToCloudinary } = require('../utils/cloudinary');
+const { getCachedListings, setCachedListings, invalidateListingsCache } = require('../utils/listingsCache');
+
+const CARD_PROJECTION = 'creator category type city province country price title isFeatured bookingType listingPhotoPaths createdAt';
 
 // Create Listing — hosts only
 router.post("/create", authenticate, authorize('host', 'admin'), async (req, res) => {
@@ -84,6 +87,7 @@ router.post("/create", authenticate, authorize('host', 'admin'), async (req, res
         });
 
         await newListing.save();
+        invalidateListingsCache();
 
         const admins = await User.find({ role: 'admin' });
         for (const admin of admins) {
@@ -106,12 +110,18 @@ router.post("/create", authenticate, authorize('host', 'admin'), async (req, res
 const attachRatingsToListings = async (listings) => {
     if (!listings || listings.length === 0) return listings;
     try {
-        const listingIds = listings.map(l => l._id).filter(Boolean);
-        const objIds = listingIds.map(id => mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : id);
-        const allIds = Array.from(new Set([...listingIds, ...objIds]));
+        const objIds = [];
+        const seen = new Set();
+        for (const l of listings) {
+            if (!l?._id) continue;
+            const idStr = l._id.toString();
+            if (seen.has(idStr)) continue;
+            seen.add(idStr);
+            objIds.push(mongoose.Types.ObjectId.isValid(idStr) ? new mongoose.Types.ObjectId(idStr) : l._id);
+        }
 
         const reviewStats = await Review.aggregate([
-            { $match: { listingId: { $in: allIds }, reviewerType: "guest" } },
+            { $match: { listingId: { $in: objIds }, reviewerType: "guest" } },
             {
                 $group: {
                     _id: "$listingId",
@@ -146,17 +156,24 @@ router.get('/', async (req, res) => {
     const qCategory = req.query.category;
 
     try {
-        const filter = { isApproved: "approved", isArchived: { $ne: true } };
-        if (qCategory) {
-            filter.category = qCategory;
+        let allListings = getCachedListings();
+
+        if (!allListings) {
+            const rawListings = await Listing.find({ isApproved: "approved", isArchived: { $ne: true } })
+                .select(CARD_PROJECTION)
+                .populate("creator", "firstName lastName profileImagePath")
+                .sort({ createdAt: -1 })
+                .lean();
+
+            allListings = await attachRatingsToListings(rawListings);
+            setCachedListings(allListings);
         }
 
-        const rawListings = await Listing.find(filter)
-            .populate("creator", "firstName lastName profileImagePath")
-            .sort({ createdAt: -1 });
+        const listings = qCategory
+            ? allListings.filter((item) => item.category === qCategory)
+            : allListings;
 
-        const listings = await attachRatingsToListings(rawListings);
-
+        res.set('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
         return res.status(200).json({ listings, message: "Listing Fetched Successfully!" });
     } catch (error) {
         console.log(error);
@@ -184,8 +201,10 @@ router.get('/search/:search', async (req, res) => {
         }
 
         const rawListings = await Listing.find(filter)
+            .select(CARD_PROJECTION)
             .populate("creator", "firstName lastName profileImagePath")
-            .sort({ createdAt: -1 });
+            .sort({ createdAt: -1 })
+            .lean();
 
         const listings = await attachRatingsToListings(rawListings);
 
@@ -481,6 +500,7 @@ router.put("/:listingId", authenticate, isListingOwner, async (req, res) => {
 
         await listing.save();
         await listing.populate("creator");
+        invalidateListingsCache();
 
         return res.status(200).json({ listing, message: "Property updated successfully!" });
     } catch (error) {
@@ -524,6 +544,7 @@ router.post("/:listingId/duplicate", authenticate, isListingOwner, async (req, r
         });
 
         await duplicate.save();
+        invalidateListingsCache();
         return res.status(201).json({ listing: duplicate, message: "Property duplicated successfully." });
     } catch (error) {
         console.log(error);
@@ -547,6 +568,7 @@ router.patch("/:listingId/archive", authenticate, isListingOwner, async (req, re
         }
 
         await listing.save();
+        invalidateListingsCache();
         return res.status(200).json({
             listing,
             message: listing.isArchived ? "Property archived." : "Property restored from archive.",
@@ -575,6 +597,7 @@ router.delete("/:listingId", authenticate, isListingOwner, async (req, res) => {
         }
 
         await Listing.findByIdAndDelete(listing._id);
+        invalidateListingsCache();
         return res.status(200).json({ message: "Property deleted successfully." });
     } catch (error) {
         console.log(error);

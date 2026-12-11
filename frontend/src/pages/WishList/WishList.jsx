@@ -12,7 +12,7 @@ const WishList = () => {
         <div className='list-page'>
             <h1 className="title-list">Your Wish List</h1>
             {wishList && wishList.length > 0 ? (
-                <div className="list">
+                <div className="list property-grid">
                     {wishList.map(({ _id, creator, listingPhotoPaths, city, province, country, category, type, price, booking=false }) => (
                         <ListingCard
                             key={_id}

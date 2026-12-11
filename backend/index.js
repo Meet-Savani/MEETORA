@@ -25,7 +25,7 @@ const supportRoutes = require('./routes/support.js');
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(compression());
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
@@ -39,7 +39,7 @@ const authLimiter = rateLimit({
 
 const apiLimiter = rateLimit({
     windowMs: 1 * 60 * 1000,
-    max: 200,
+    max: 1000,
     message: { message: 'Too many requests. Please slow down.' },
     standardHeaders: true,
     legacyHeaders: false,
@@ -260,6 +260,14 @@ mongoose.
                 if (deleted.deletedCount > 0) {
                     console.log(`Cleaned up ${deleted.deletedCount} pre-existing coupons.`);
                 }
+                const { cleanupExpiredCoupons } = require('./utils/couponHelper');
+                const couponCleanup = await cleanupExpiredCoupons();
+                if (couponCleanup.deletedCount > 0) {
+                    console.log(`Auto-deleted ${couponCleanup.deletedCount} expired coupon(s) on startup.`);
+                }
+                setInterval(() => {
+                    cleanupExpiredCoupons().catch((e) => console.error("Periodic coupon cleanup error:", e));
+                }, 60 * 60 * 1000);
             } catch (err) {
                 console.error("Failed to run coupon cleanup:", err);
             }

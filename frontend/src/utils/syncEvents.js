@@ -4,22 +4,25 @@
  * mutation notifications across tabs and dashboard panels instantly without delays.
  */
 
+const TAB_ID = `${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('meetora_realtime_sync') : null;
+
+export const getSyncTabId = () => TAB_ID;
 
 export const broadcastSync = (type, payload = {}) => {
     try {
-        const eventData = { type, payload, timestamp: Date.now() };
+        const eventData = { type, payload, tabId: TAB_ID, timestamp: Date.now() };
 
         if (channel) {
             channel.postMessage(eventData);
         }
 
-        // Trigger on current window for same-tab subscribers
-        window.dispatchEvent(new CustomEvent('meetora_sync_event', { detail: eventData }));
+        // Trigger on current window for other components in the same tab
+        window.dispatchEvent(new CustomEvent('meetora_sync_event', { detail: { ...eventData, isSameTab: true } }));
 
         // Update localStorage to trigger 'storage' event across other tabs
         localStorage.setItem('meetora_sync_trigger', JSON.stringify(eventData));
-    } catch (e) {
+    } catch {
         // silent failover
     }
 };
@@ -36,7 +39,10 @@ export const subscribeSync = (callback) => {
     const handleStorage = (e) => {
         if (e.key === 'meetora_sync_trigger' && e.newValue) {
             try {
-                callback(JSON.parse(e.newValue));
+                const parsed = JSON.parse(e.newValue);
+                if (parsed?.tabId !== TAB_ID) {
+                    callback(parsed);
+                }
             } catch {
                 // ignore parse error
             }

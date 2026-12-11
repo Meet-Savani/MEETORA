@@ -127,9 +127,7 @@ const ProfilePage = () => {
             : `${BACKEND_BASE_URL}/${user.profileImagePath.replaceAll('\\', '/').replace(/^.*public\//, '').replace(/^\/+/, '')}`)
         : null;
 
-    return updating ? (
-        <Loader />
-    ) : (
+    return (
         <div className='profile-edit-page'>
             <div className="profile-edit-container">
                 <h1>Your Profile</h1>
@@ -242,8 +240,8 @@ const ProfilePage = () => {
                         />
                     </div>
 
-                    <button type="submit" disabled={!hasChanges} className="save-btn">
-                        Save Changes
+                    <button type="submit" disabled={!hasChanges || updating} className="save-btn">
+                        {updating ? 'Saving...' : 'Save Changes'}
                     </button>
                 </form>
             </div>

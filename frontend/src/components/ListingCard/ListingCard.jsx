@@ -1,95 +1,54 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo, memo } from 'react'
 import '../../styles/ListingCard.scss'
 import { ArrowBackIos, ArrowForwardIos, Favorite, Star } from '@mui/icons-material'
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { setWishList } from '../../redux/state';
 import useCurrency from '../../hooks/useCurrency';
-import { apiFetch, apiPatch, apiDelete } from '../../utils/api';
+import { apiPatch } from '../../utils/api';
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 
-const resolvePhotoUrl = (photo) => {
-    return resolveImageUrl(photo, '/assets/default.jpg');
-};
-
 const ListingCard = ({
-    listingId, creator, listingPhotoPaths, city, province, country, category, type, price, title, isFeatured, bookingType, startDate, endDate, totalPrice, booking,
-    avgRating: propAvgRating, reviewCount: propReviewCount, showHost
+    listingId, creator, listingPhotoPaths, city, province, category, type, price, title, isFeatured, startDate, endDate, totalPrice, booking,
+    avgRating: propAvgRating, reviewCount: propReviewCount, prioritizeImage = false
 }) => {
 
     // Slider for Image 
     const [currentIndex, setCurrentIndex] = useState(0);
+    const [failedUrls, setFailedUrls] = useState({});
     const navigate = useNavigate();
-    const location = useLocation();
     const dispatch = useDispatch();
     const { formatPrice } = useCurrency();
 
-    // Resolve property owner details
-    const [owner, setOwner] = useState(
-        creator && typeof creator === 'object' ? creator : null
-    );
+    const resolvedPhotos = useMemo(() => {
+        if (!Array.isArray(listingPhotoPaths)) return [];
+        return listingPhotoPaths
+            .map((photo) => resolveImageUrl(photo, null, { width: 720 }))
+            .filter(Boolean);
+    }, [listingPhotoPaths]);
 
     useEffect(() => {
-        if (creator && typeof creator === 'object' && (creator.firstName || creator.profileImagePath)) {
-            setOwner(creator);
-            return;
-        }
+        setCurrentIndex(0);
+    }, [listingId]);
 
-        const creatorId = typeof creator === 'string' ? creator : creator?._id;
-        if (!creatorId) return;
-
-        let isMounted = true;
-        const fetchOwner = async () => {
-            try {
-                const res = await fetch(`${BACKEND_BASE_URL}/users/${creatorId}`);
-                if (res.ok && isMounted) {
-                    const data = await res.json();
-                    if (data?.user) {
-                        setOwner(data.user);
-                    } else if (data) {
-                        setOwner(data);
-                    }
-                }
-            } catch (err) {
-                console.error("Error fetching listing owner:", err);
-            }
-        };
-        fetchOwner();
-        return () => { isMounted = false; };
-    }, [creator]);
-
-    const firstName = owner?.firstName?.trim() || '';
-    const lastName = owner?.lastName?.trim() || '';
-    const fullName = [firstName, lastName].filter(Boolean).join(' ');
-    const ownerName = fullName || 'Property Host';
-
-    const getInitials = (first, last, name) => {
-        if (first && last) return `${first[0]}${last[0]}`.toUpperCase();
-        if (first) return first.slice(0, 2).toUpperCase();
-        if (name && name !== 'Property Host') {
-            const parts = name.split(' ').filter(Boolean);
-            if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-            return parts[0].slice(0, 2).toUpperCase();
-        }
-        return 'PH';
-    };
-    const ownerInitials = getInitials(firstName, lastName, ownerName);
-
-    const profileImgUrl = resolveImageUrl(owner?.profileImagePath, null);
-    const [imgError, setImgError] = useState(false);
-
-    useEffect(() => {
-        setImgError(false);
-    }, [profileImgUrl]);
-
+    const hasPreloadedRating = propAvgRating !== undefined && propAvgRating !== null;
     const [ratingData, setRatingData] = useState(
-        propAvgRating !== undefined && propAvgRating !== null && propReviewCount > 0
+        hasPreloadedRating && Number(propReviewCount) > 0
             ? { avgRating: Number(propAvgRating), reviewCount: Number(propReviewCount) }
             : null
     );
 
     useEffect(() => {
+        if (hasPreloadedRating) {
+            setRatingData(
+                Number(propReviewCount) > 0
+                    ? { avgRating: Number(propAvgRating), reviewCount: Number(propReviewCount) }
+                    : null
+            );
+            return;
+        }
+
         let isMounted = true;
         const fetchRating = async () => {
             try {
@@ -110,17 +69,17 @@ const ListingCard = ({
         }
 
         return () => { isMounted = false; };
-    }, [listingId]);
+    }, [listingId, hasPreloadedRating, propAvgRating, propReviewCount]);
 
     const goToPrevSlide = () => {
-        if(currentIndex === 0) return;
-        setCurrentIndex(currentIndex - 1); 
-    }
-    
+        if (currentIndex === 0) return;
+        setCurrentIndex(currentIndex - 1);
+    };
+
     const goToNextSlide = () => {
-        if(currentIndex === listingPhotoPaths.length - 1) return;
-        setCurrentIndex(currentIndex + 1); 
-    }
+        if (currentIndex >= resolvedPhotos.length - 1) return;
+        setCurrentIndex(currentIndex + 1);
+    };
 
     const handleCardClick = () => {
         navigate(`/properties/${listingId}`);
@@ -157,23 +116,28 @@ const ListingCard = ({
         <div className='listing-card' onClick={handleCardClick}>
             <div className="slider-container">
                 <div className="slider" style={{ transform: `translateX(-${currentIndex * 100}%)`}}>
-                    {listingPhotoPaths?.length > 0 ? listingPhotoPaths.map((photo, index) => {
+                    {resolvedPhotos.length > 0 ? resolvedPhotos.map((photoUrl, index) => {
                         const isNearby = Math.abs(index - currentIndex) <= 1;
+                        const isActiveSlide = index === currentIndex;
+                        const hasFailed = Boolean(failedUrls[photoUrl]);
                         return (
-                            <div className="slide" key={index}>
+                            <div className="slide slide-shimmer" key={`${photoUrl}-${index}`}>
                                 {isNearby ? (
                                     <img 
-                                        src={resolvePhotoUrl(photo)}
+                                        key={hasFailed ? `fallback-${index}` : photoUrl}
+                                        src={hasFailed ? "/assets/default.jpg" : photoUrl}
                                         alt={title || `photo ${index + 1}`}
-                                        loading="lazy"
+                                        loading={isActiveSlide ? "eager" : "lazy"}
                                         decoding="async"
-                                        onError={(e) => {
-                                            e.target.onerror = null;
-                                            e.target.src = "/assets/default.jpg";
+                                        fetchPriority={isActiveSlide && prioritizeImage ? "high" : "auto"}
+                                        onError={() => {
+                                            if (!hasFailed) {
+                                                setFailedUrls((prev) => ({ ...prev, [photoUrl]: true }));
+                                            }
                                         }}
                                     />
                                 ) : (
-                                    <div style={{ width: '100%', height: '100%', minHeight: '200px', backgroundColor: '#f3f4f6' }} />
+                                    <div className="slide-placeholder" />
                                 )}
                             </div>
                         );
@@ -182,13 +146,14 @@ const ListingCard = ({
                             <img 
                                 src="/assets/default.jpg" 
                                 alt={title || "Property"} 
-                                loading="lazy" 
+                                loading="eager"
+                                decoding="async"
                             />
                         </div>
                     )}
                 </div>
 
-                {listingPhotoPaths?.length > 1 && (
+                {resolvedPhotos.length > 1 && (
                     <>
                         <div className={`prev-button ${currentIndex === 0 ? 'disabled' : ''}`} onClick={(e) => {
                                 e.stopPropagation();
@@ -196,14 +161,14 @@ const ListingCard = ({
                             }}>
                             <ArrowBackIos sx={{ fontSize: "14px", transform: "translateX(2px)" }} />
                         </div>
-                        <div className={`next-button ${currentIndex === listingPhotoPaths.length - 1 ? 'disabled' : ''}`} onClick={(e) => {
+                        <div className={`next-button ${currentIndex === resolvedPhotos.length - 1 ? 'disabled' : ''}`} onClick={(e) => {
                                 e.stopPropagation();
                                 goToNextSlide(e)
                             }}>
                             <ArrowForwardIos sx={{ fontSize: "14px" }} />
                         </div>
                         <div className="slider-dots">
-                            {listingPhotoPaths.map((_, index) => (
+                            {resolvedPhotos.map((_, index) => (
                                 <span 
                                     key={index} 
                                     className={`dot ${index === currentIndex ? 'active' : ''}`}
@@ -268,4 +233,4 @@ const ListingCard = ({
     )
 }
 
-export default ListingCard
+export default memo(ListingCard)

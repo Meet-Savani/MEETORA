@@ -3,8 +3,17 @@ import { TrendingUp, TrendingDown } from '@mui/icons-material';
 import '../../styles/StatCard.scss';
 
 const StatCard = ({ title, value, growth, period = 'vs last week', prefix = '', suffix = '' }) => {
-    const isPositive = growth >= 0;
-    const hasGrowth = growth !== undefined && growth !== null;
+    const rawGrowth = Number(growth);
+    const hasGrowth = growth !== undefined && growth !== null && !Number.isNaN(rawGrowth);
+    const clampedGrowth = hasGrowth
+        ? Math.min(100, Math.max(-100, Math.round(rawGrowth * 10) / 10))
+        : 0;
+    const isPositive = clampedGrowth >= 0;
+
+    const isCurrency = prefix === '$';
+    const formattedValue = isCurrency
+        ? Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+        : (typeof value === 'number' ? value.toLocaleString() : value);
 
     return (
         <div className="stat-card-pro">
@@ -13,12 +22,12 @@ const StatCard = ({ title, value, growth, period = 'vs last week', prefix = '', 
                 {hasGrowth && (
                     <span className={`stat-growth ${isPositive ? 'up' : 'down'}`}>
                         {isPositive ? <TrendingUp /> : <TrendingDown />}
-                        {Math.abs(growth)}%
+                        {Math.abs(clampedGrowth)}%
                     </span>
                 )}
             </div>
             <div className="stat-card-value">
-                {prefix}{typeof value === 'number' ? value.toLocaleString() : value}{suffix}
+                {prefix}{formattedValue}{suffix}
             </div>
             {hasGrowth && <p className="stat-card-period">{period}</p>}
         </div>

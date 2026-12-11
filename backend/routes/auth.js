@@ -5,6 +5,21 @@ const path = require('path');
 const fs = require('fs');
 const User = require('../models/User.model');
 const { uploadToCloudinary } = require('../utils/cloudinary');
+const { authenticate } = require('../middleware/auth');
+
+const JWT_EXPIRES_IN = '30d';
+const COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+const setAuthCookie = (res, token) => {
+    const isProd = process.env.NODE_ENV === 'production';
+    res.cookie('meetora_token', token, {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: isProd ? 'none' : 'lax',
+        maxAge: COOKIE_MAX_AGE_MS,
+        path: '/',
+    });
+};
 
 // USER REGISTER 
 router.post("/register", async (req, res) => {
@@ -47,8 +62,9 @@ router.post("/register", async (req, res) => {
         await newUser.save();
 
         const token = jwt.sign({ id: newUser._id }, process.env.JWT_SECRET_KEY, {
-            expiresIn: '36000m',
+            expiresIn: JWT_EXPIRES_IN,
         });
+        setAuthCookie(res, token);
         const userObj = newUser.toObject();
         delete userObj.password;
 
@@ -86,8 +102,9 @@ router.post("/login", async (req, res) => {
         }
 
         const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET_KEY, {
-            expiresIn: '36000m',
-        })
+            expiresIn: JWT_EXPIRES_IN,
+        });
+        setAuthCookie(res, token);
         const userObj = user.toObject();
         delete userObj.password;
 
@@ -96,6 +113,27 @@ router.post("/login", async (req, res) => {
         console.log(error);
         return res.status(500).json({ message: "Internal Server Error", error: error.message });
     }
+});
+
+// SESSION RESTORE
+router.get("/me", authenticate, async (req, res) => {
+    try {
+        return res.status(200).json({ user: req.user });
+    } catch (error) {
+        return res.status(500).json({ message: "Internal Server Error", error: error.message });
+    }
+});
+
+// USER LOGOUT
+router.post("/logout", (req, res) => {
+    const isProd = process.env.NODE_ENV === 'production';
+    res.clearCookie('meetora_token', {
+        httpOnly: true,
+        secure: isProd,
+        sameSite: isProd ? 'none' : 'lax',
+        path: '/',
+    });
+    return res.status(200).json({ message: "Logged out successfully" });
 });
 
 module.exports = router; 

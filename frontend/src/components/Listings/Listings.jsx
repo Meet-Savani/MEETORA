@@ -1,20 +1,27 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { categories } from '../../data'
 import '../../styles/Listings.scss'
 import ListingCard from '../ListingCard/ListingCard'
+import ListingCardSkeleton from '../ListingCard/ListingCardSkeleton'
 import '../../styles/EmptyMessage.scss'
 import { useDispatch, useSelector } from 'react-redux'
-import { setListings } from '../../redux/state'
 import { useNavigate } from 'react-router-dom'
-
-import { BACKEND_BASE_URL } from '../../config/constants'
+import { store } from '../../redux/store'
+import { fetchAllListings } from '../../utils/listingsCache'
 
 const Listings = () => {
     const dispatch = useDispatch();
     const navigate = useNavigate();
     const [selectedCategory, setSelectedCategory] = useState("All");
-    const listings = useSelector((state) => state.user.listings || []);
-    const [limit, setLimit] = useState(9);
+    const allListings = useSelector((state) => state.user.allListings || []);
+    const listingsLoaded = useSelector((state) => state.user.listingsLoaded);
+    const [limit, setLimit] = useState(() => {
+        if (typeof window === 'undefined') return 9;
+        const width = window.innerWidth;
+        if (width <= 480) return 4;
+        if (width <= 1024) return 6;
+        return 9;
+    });
 
     useEffect(() => {
         const updateLimit = () => {
@@ -28,44 +35,44 @@ const Listings = () => {
             }
         };
 
-        updateLimit();
         window.addEventListener('resize', updateLimit);
         return () => window.removeEventListener('resize', updateLimit);
     }, []);
 
-    const getFeedListings = async () => {
-        try {
-            const response = await fetch(
-                selectedCategory !== "All"
-                    ? `${BACKEND_BASE_URL}/properties?category=${selectedCategory}`
-                    : `${BACKEND_BASE_URL}/properties`,
-                { method: "GET" }
-            );
-            const data = await response.json();
-            dispatch(setListings(data));
-        } catch (error) {
-            console.log(error);
-        }
-    };
-
     useEffect(() => {
-        getFeedListings();
-    }, [selectedCategory]);
+        fetchAllListings(dispatch, store.getState);
+    }, [dispatch]);
+
+    const filteredListings = useMemo(() => {
+        if (!Array.isArray(allListings)) return [];
+        if (selectedCategory === "All") return allListings;
+        return allListings.filter((item) => item.category === selectedCategory);
+    }, [allListings, selectedCategory]);
 
     return (
         <div>
             <div className='category-list'>
                 {categories?.map((category, index) => (
-                    <div className={`category ${category.label === selectedCategory ? "selected" : ""}`} key={index} onClick={() => setSelectedCategory(category.label)}>
+                    <div
+                        className={`category ${category.label === selectedCategory ? "selected" : ""}`}
+                        key={category.label || index}
+                        onClick={() => setSelectedCategory(category.label)}
+                    >
                         <div className='category_icon'>{category.icon}</div>
                         <p>{category.label}</p>
                     </div>
                 ))}
             </div>
-            {listings && listings.length > 0 ? (
+            {!listingsLoaded && allListings.length === 0 ? (
+                <div className='listings'>
+                    {Array.from({ length: limit }).map((_, idx) => (
+                        <ListingCardSkeleton key={idx} />
+                    ))}
+                </div>
+            ) : filteredListings.length > 0 ? (
                 <>
                     <div className='listings'>
-                        {Array.isArray(listings) && listings.slice(0, limit).map((listing) => (
+                        {filteredListings.slice(0, limit).map((listing, index) => (
                             <ListingCard
                                 key={listing._id}
                                 listingId={listing._id}
@@ -82,12 +89,20 @@ const Listings = () => {
                                 bookingType={listing.bookingType}
                                 avgRating={listing.avgRating}
                                 reviewCount={listing.reviewCount}
+                                prioritizeImage={index < 3}
                             />
                         ))}
                     </div>
-                    {listings.length > limit && (
+                    {filteredListings.length > limit && (
                         <div className="view-all-container">
-                            <button className="view-all-btn" onClick={() => navigate('/explore')}>
+                            <button
+                                className="view-all-btn"
+                                onClick={() => navigate(
+                                    selectedCategory !== "All"
+                                        ? `/explore?category=${encodeURIComponent(selectedCategory)}`
+                                        : '/explore'
+                                )}
+                            >
                                 View All
                             </button>
                         </div>

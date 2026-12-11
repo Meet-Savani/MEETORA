@@ -11,7 +11,8 @@ import { useNavigate, useParams } from 'react-router-dom';
 import Loader from '../../components/Loader/Loader';
 import { apiFetch, apiPut } from '../../utils/api';
 import { fileToBase64 } from '../../utils/fileToBase64';
-import { setToast, setPropertyList, setListings } from '../../redux/state';
+import { setToast, setPropertyList, setListings, updateListingInCache } from '../../redux/state';
+import { invalidateListingsClientCache } from '../../utils/listingsCache';
 import { BACKEND_BASE_URL } from '../../config/constants';
 
 const resolvePhotoUrl = (photo) => {
@@ -278,6 +279,8 @@ const EditListing = () => {
                 }
 
                 // Update Redux listings feed cache if present
+                dispatch(updateListingInCache(data.listing));
+                invalidateListingsClientCache(dispatch);
                 if (allListings && allListings.length > 0) {
                     const updatedFeed = allListings.map(l => l._id === listingId ? { ...l, ...data.listing } : l);
                     dispatch(setListings(updatedFeed));

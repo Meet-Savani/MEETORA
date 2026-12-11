@@ -1,8 +1,9 @@
 import { store } from '../redux/store';
 import { setLogout, setToast } from '../redux/state';
 import { BACKEND_BASE_URL } from '../config/constants';
+import { getAuthCookie } from './authSession';
 
-export const getAuthToken = () => store.getState()?.user?.token || null;
+export const getAuthToken = () => store.getState()?.user?.token || getAuthCookie() || null;
 
 export const getAuthHeaders = (options = {}) => {
     const headers = { ...(options.headers || {}) };
@@ -32,18 +33,19 @@ export const apiFetch = async (path, options = {}) => {
 
     const response = await fetch(url, {
         ...options,
+        credentials: 'include',
         headers,
     });
 
     if (response.status === 401) {
         const hadToken = Boolean(getAuthToken());
-        store.dispatch(setLogout());
-        const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
-        const isAuthPage = currentPath === '/login' || currentPath === '/register';
-        // Only trigger session expired toast if the user was actively logged in with a token
-        // and is not currently on an authentication page
-        if (hadToken && !isAuthPage) {
-            store.dispatch(setToast({ message: 'Session expired. Please log in again.', type: 'error' }));
+        if (hadToken) {
+            store.dispatch(setLogout());
+            const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+            const isAuthPage = currentPath === '/login' || currentPath === '/register';
+            if (!isAuthPage) {
+                store.dispatch(setToast({ message: 'Session expired. Please log in again.', type: 'error' }));
+            }
         }
     }
 

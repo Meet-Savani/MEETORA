@@ -6,6 +6,7 @@ const Listing = require('../models/Listing.model');
 const Booking = require('../models/Booking.model');
 const { authenticate } = require('../middleware/auth');
 const { isSelf } = require('../middleware/authorize');
+const { invalidateListingsCache } = require('../utils/listingsCache');
 
 router.post("/create", authenticate, async (req, res) => {
     try {
@@ -55,6 +56,7 @@ router.post("/create", authenticate, async (req, res) => {
             bookingId
         });
         await newReview.save();
+        invalidateListingsCache();
 
         const listing = await Listing.findById(listingId);
 
@@ -141,6 +143,7 @@ const handleUpdateReview = async (req, res) => {
         if (rating !== undefined && rating !== null) review.rating = Number(rating);
         if (comment !== undefined && comment !== null) review.comment = comment.trim();
         await review.save();
+        invalidateListingsCache();
 
         return res.status(200).json({ review, message: "Review updated successfully!" });
     } catch (error) {
@@ -180,6 +183,7 @@ const handleDeleteReview = async (req, res) => {
         }
 
         await Review.findByIdAndDelete(review._id);
+        invalidateListingsCache();
         return res.status(200).json({ message: "Review deleted successfully." });
     } catch (error) {
         console.error("Error deleting review:", error);

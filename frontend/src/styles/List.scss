@@ -36,6 +36,23 @@
         justify-content: center;
         flex-wrap: wrap;
         gap: 25px;
+
+        &.property-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+            gap: 25px;
+
+            .listing-card {
+                width: 100%;
+                max-width: none;
+                min-width: 0;
+            }
+
+            @include sm {
+                grid-template-columns: 1fr;
+                gap: 20px;
+            }
+        }
     }
 
     .reservation-card {

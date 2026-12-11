@@ -1,18 +1,28 @@
-import React, { useEffect, lazy, Suspense } from 'react'
+import React, { useEffect, useRef, lazy, Suspense } from 'react'
 import './App.css'
-import { BrowserRouter, Routes, Route, useNavigate } from 'react-router-dom' 
+import { BrowserRouter, Routes, Route, useNavigate, useLocation } from 'react-router-dom' 
 import MainLayout from './layouts/MainLayout'
 import ProtectedRoute from './components/ProtectedRoute/ProtectedRoute'
-import { apiPost } from './utils/api'
+import { apiFetch, apiPost } from './utils/api'
 import ScrollToTop from './components/ScrollToTop'
 import Toast from './components/Toast/Toast'
 import Loader from './components/Loader/Loader'
 import ErrorBoundary from './components/ErrorBoundary/ErrorBoundary'
 import { useDispatch, useSelector } from 'react-redux'
 import { fetchRates, loadCurrencyFromStorage } from './redux/currencySlice'
+import { setLogin, setLogout, setUpdateUser, setToast } from './redux/state'
+import { store } from './redux/store'
+import { subscribeSync } from './utils/syncEvents'
+import { BACKEND_BASE_URL } from './config/constants'
+import { getAuthCookie, setAuthCookie, isCookieSessionExpiredOrCleared } from './utils/authSession'
 
-// Code-split route pages to optimize load time and reduce initial bundle size
-const HomePage = lazy(() => import('./pages/HomePage/HomePage'));
+// Eagerly import primary browsing pages to eliminate Suspense loader waterfalls on refresh/navigation
+import HomePage from './pages/HomePage/HomePage';
+import CategoryPage from './pages/CategoryPage/CategoryPage';
+import ExplorePage from './pages/ExplorePage/ExplorePage';
+import SearchPage from './pages/SearchPage/SearchPage';
+
+// Code-split secondary route pages to optimize load time and reduce initial bundle size
 const RegisterPage = lazy(() => import('./pages/RegisterPage/RegisterPage'));
 const LoginPage = lazy(() => import('./pages/LoginPage/LoginPage'));
 const CreateListing = lazy(() => import('./pages/CreateListing/CreateListing'));
@@ -22,9 +32,6 @@ const TripList = lazy(() => import('./pages/TripList/TripList'));
 const WishList = lazy(() => import('./pages/WishList/WishList'));
 const PropertyList = lazy(() => import('./pages/PropertyList/PropertyList'));
 const ReservationList = lazy(() => import('./pages/ReservationList/ReservationList'));
-const CategoryPage = lazy(() => import('./pages/CategoryPage/CategoryPage'));
-const SearchPage = lazy(() => import('./pages/SearchPage/SearchPage'));
-const ExplorePage = lazy(() => import('./pages/ExplorePage/ExplorePage'));
 const BecomeHost = lazy(() => import('./pages/BecomeHost/BecomeHost'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage/ProfilePage'));
 const CheckoutPage = lazy(() => import('./pages/CheckoutPage/CheckoutPage'));
@@ -51,14 +58,169 @@ const SpaRedirectHandler = () => {
   return null;
 };
 
+// Synchronizes logged-in user's role & host status in real time across panels/tabs
+const UserRealtimeSync = () => {
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const user = useSelector((state) => state.user?.user);
+  const userId = user?._id;
+  const userRole = user?.role;
+  const hostRequestStatus = user?.hostRequestStatus;
+  const prevStatusRef = useRef({ role: userRole, hostRequestStatus });
+  const locationRef = useRef(location.pathname);
+
+  useEffect(() => {
+    locationRef.current = location.pathname;
+  }, [location.pathname]);
+
+  useEffect(() => {
+    prevStatusRef.current = { role: userRole, hostRequestStatus };
+  }, [userId, userRole, hostRequestStatus]);
+
+  useEffect(() => {
+    if (!userId) return;
+
+    const applyFreshUser = (freshUser) => {
+      if (!freshUser?._id) return;
+      const prev = prevStatusRef.current;
+      const roleChanged = freshUser.role !== prev.role;
+      const hostStatusChanged = freshUser.hostRequestStatus !== prev.hostRequestStatus;
+
+      if (roleChanged || hostStatusChanged || freshUser.isVerified !== user?.isVerified) {
+        dispatch(setUpdateUser({
+          role: freshUser.role,
+          hostRequestStatus: freshUser.hostRequestStatus,
+          isVerified: freshUser.isVerified,
+        }));
+      }
+
+      if (prev.role !== 'host' && freshUser.role === 'host') {
+        const becameHostFromPending = prev.hostRequestStatus === 'pending' || locationRef.current === '/become-host';
+        dispatch(setToast({
+          message: 'Your host request was approved! Redirecting to Host a Property...',
+          type: 'success',
+        }));
+        if (becameHostFromPending && locationRef.current !== '/create-listing') {
+          navigate('/create-listing', { replace: true });
+        }
+      } else if (prev.hostRequestStatus === 'pending' && freshUser.hostRequestStatus === 'rejected') {
+        dispatch(setToast({
+          message: 'Your host application was declined. You can update and resubmit.',
+          type: 'error',
+        }));
+      }
+    };
+
+    const syncUserStatus = async () => {
+      try {
+        const res = await apiFetch(`/users/${userId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data?.user) {
+          applyFreshUser(data.user);
+        }
+      } catch {
+        // Ignore transient sync errors
+      }
+    };
+
+    // Instant sync when admin approves/rejects in another tab or panel
+    const unsubscribe = subscribeSync((event) => {
+      if (!event?.type) return;
+      if (
+        (event.type === 'HOST_STATUS_UPDATED' || event.type === 'USER_ROLE_UPDATED') &&
+        (!event.payload?.userId || event.payload.userId === userId)
+      ) {
+        if (event.payload?.user) {
+          applyFreshUser(event.payload.user);
+        } else {
+          syncUserStatus();
+        }
+      }
+    });
+
+    const handleFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        syncUserStatus();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleFocus);
+
+    // Fast polling only while user has a pending host request so approval reflects immediately across browsers
+    let pendingInterval = null;
+    if (hostRequestStatus === 'pending' && userRole !== 'host') {
+      syncUserStatus();
+      pendingInterval = setInterval(() => {
+        if (typeof document === 'undefined' || !document.hidden) {
+          syncUserStatus();
+        }
+      }, 2500);
+    }
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleFocus);
+      if (pendingInterval) clearInterval(pendingInterval);
+    };
+  }, [userId, userRole, hostRequestStatus, user?.isVerified, dispatch, navigate]);
+
+  return null;
+};
+
 function App() {
   const dispatch = useDispatch();
   const user = useSelector((state) => state.user?.user);
   const userId = user?._id;
 
   useEffect(() => {
+    try {
+      const savedTheme = localStorage.getItem('theme') || 'light';
+      document.body.setAttribute('data-theme', savedTheme);
+      document.documentElement.setAttribute('data-theme', savedTheme);
+      document.documentElement.style.backgroundColor = savedTheme === 'dark' ? '#0c130f' : '#ffffff';
+      document.documentElement.style.colorScheme = savedTheme === 'dark' ? 'dark' : 'light';
+    } catch {
+      // Ignore storage errors
+    }
+
+    // Keep persistent cookie & Redux session synchronized across page refreshes
+    const persistedUserState = store.getState()?.user;
+    const currentUser = persistedUserState?.user;
+    const currentToken = persistedUserState?.token;
+    const cookieToken = getAuthCookie();
+    if (currentUser && currentToken) {
+      if (isCookieSessionExpiredOrCleared()) {
+        dispatch(setLogout());
+      } else if (!cookieToken) {
+        setAuthCookie(currentToken);
+      }
+    } else if (cookieToken) {
+      fetch(`${BACKEND_BASE_URL}/auth/me`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${cookieToken}`, Accept: 'application/json' },
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data?.user) {
+            dispatch(setLogin({ user: data.user, token: cookieToken }));
+          }
+        })
+        .catch(() => {});
+    }
+
     dispatch(loadCurrencyFromStorage());
-    dispatch(fetchRates('USD'));
+    const currencyState = store.getState()?.currency;
+    const rates = currencyState?.rates;
+    const lastFetched = currencyState?.lastFetched || 0;
+    const hasRates = rates && Object.keys(rates).length > 0;
+    const isStale = Date.now() - lastFetched > 60 * 60 * 1000;
+    if (!hasRates || isStale) {
+      dispatch(fetchRates('USD'));
+    }
   }, [dispatch]);
 
   useEffect(() => {
@@ -68,7 +230,14 @@ function App() {
       // Don't send heartbeat if tab is in the background
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
-        await apiPost(`/users/${userId}/heartbeat`, {});
+        const res = await apiPost(`/users/${userId}/heartbeat`, {});
+        if (res.ok) {
+          const data = await res.json();
+          const currentUser = store.getState()?.user?.user;
+          if (data?.user && (data.user.role !== currentUser?.role || data.user.hostRequestStatus !== currentUser?.hostRequestStatus)) {
+            dispatch(setUpdateUser(data.user));
+          }
+        }
       } catch (err) {
         console.error("Heartbeat error:", err);
       }
@@ -78,12 +247,13 @@ function App() {
     const interval = setInterval(sendHeartbeat, 60000); // 60s interval for better efficiency
 
     return () => clearInterval(interval);
-  }, [userId]);
+  }, [userId, dispatch]);
 
   return (
     <div>
       <BrowserRouter>
         <SpaRedirectHandler />
+        <UserRealtimeSync />
         <ScrollToTop />
         <Toast />
         <ErrorBoundary>

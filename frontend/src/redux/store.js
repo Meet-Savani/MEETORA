@@ -14,16 +14,35 @@ import storage from "redux-persist/lib/storage";
 import state from "./state";
 import currencyReducer from './currencySlice';
 
-// Strip transient UI state like toast from persistent storage
+// Strip transient UI, feed cache, and bulky user list arrays from persistent storage
 const userTransform = createTransform(
     (inboundState) => {
         if (!inboundState) return inboundState;
-        const { toast, ...rest } = inboundState;
+        const rest = { ...inboundState };
+        delete rest.toast;
+        delete rest.listings;
+        delete rest.allListings;
+        delete rest.listingsLoaded;
+        delete rest.listingsLastFetched;
+        if (rest.user && typeof rest.user === 'object') {
+            const leanUser = { ...rest.user };
+            delete leanUser.propertyList;
+            delete leanUser.tripList;
+            delete leanUser.reservationList;
+            rest.user = leanUser;
+        }
         return rest;
     },
     (outboundState) => {
         if (!outboundState) return outboundState;
-        return { ...outboundState, toast: null };
+        return {
+            ...outboundState,
+            toast: null,
+            listings: [],
+            allListings: [],
+            listingsLoaded: false,
+            listingsLastFetched: 0,
+        };
     },
     { whitelist: ['user'] }
 );

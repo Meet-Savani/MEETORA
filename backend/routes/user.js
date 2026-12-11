@@ -212,7 +212,16 @@ router.post("/:userId/heartbeat", authenticate, isSelf('userId'), async (req, re
         if (result.matchedCount === 0) {
             return res.status(404).json({ message: "User not found" });
         }
-        return res.status(200).json({ success: true, lastActive: now });
+        return res.status(200).json({
+            success: true,
+            lastActive: now,
+            user: {
+                _id: req.user._id,
+                role: req.user.role,
+                hostRequestStatus: req.user.hostRequestStatus,
+                isVerified: req.user.isVerified,
+            },
+        });
     } catch (error) {
         console.log(error);
         return res.status(500).json({ message: error.message || "Internal Server Error", error: error.message });
@@ -225,7 +234,7 @@ router.get("/:userId", async (req, res) => {
         if (!userId || !mongoose.Types.ObjectId.isValid(userId)) {
             return res.status(400).json({ message: "Invalid user ID" });
         }
-        const user = await User.findById(userId).select("-password -email");
+        const user = await User.findById(userId).select("-password -email").lean();
         if (!user) {
             return res.status(404).json({ message: "User not found" });
         }

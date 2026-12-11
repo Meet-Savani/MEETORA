@@ -1,65 +1,66 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo } from 'react'
 import '../../styles/List.scss'
-import Loader from '../../components/Loader/Loader';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
-import { setListings } from '../../redux/state';
 import ListingCard from '../../components/ListingCard/ListingCard';
+import ListingCardSkeleton from '../../components/ListingCard/ListingCardSkeleton';
 import { ArrowBackIos } from '@mui/icons-material';
-
-import { BACKEND_BASE_URL } from '../../config/constants';
+import { store } from '../../redux/store';
+import { fetchAllListings } from '../../utils/listingsCache';
 
 const CategoryPage = () => {
-
-    const [loading, setLoading] = useState(true);
     const { category } = useParams();
     const dispatch = useDispatch();
-    const listings = useSelector((state) => state.user.listings || []);
+    const allListings = useSelector((state) => state.user.allListings || []);
+    const listingsLoaded = useSelector((state) => state.user.listingsLoaded);
     const navigate = useNavigate();
 
-    const getFeedListings = async () => {
-        setLoading(true);
-        dispatch(setListings([]));
-        try {
-            const response = await fetch(`${BACKEND_BASE_URL}/properties?category=${category}`, {
-                method: "GET"
-            });
-
-            const data = await response.json();
-            dispatch(setListings(data));
-        } catch (error) {
-            console.log(error);
-        } finally {
-            setLoading(false);
-        }
-    }
-
     useEffect(() => {
-        getFeedListings();
-    }, [category]);
+        fetchAllListings(dispatch, store.getState);
+    }, [dispatch, category]);
 
-    return loading ? <Loader /> : (
+    const categoryListings = useMemo(() => {
+        if (!Array.isArray(allListings)) return [];
+        if (!category || category === 'All') return allListings;
+        return allListings.filter((item) => item.category === category);
+    }, [allListings, category]);
+
+    const isInitialLoading = !listingsLoaded && allListings.length === 0;
+
+    return (
         <div className="list-page">
             <button className="back-btn" onClick={() => navigate(-1)}>
                 <ArrowBackIos sx={{ fontSize: '16px' }} />
                 Back
             </button>
             <h1 className="title-list">{category} listings</h1>
-            {Array.isArray(listings) && listings.length > 0 ? (
-                <div className="list">
-                    {listings.map(({ _id, creator, listingPhotoPaths, city, province, country, category, type, price, booking = false }) => (
+            {isInitialLoading ? (
+                <div className="list property-grid">
+                    {Array.from({ length: 6 }).map((_, idx) => (
+                        <ListingCardSkeleton key={idx} />
+                    ))}
+                </div>
+            ) : categoryListings.length > 0 ? (
+                <div className="list property-grid">
+                    {categoryListings.map((listing, index) => (
                         <ListingCard
-                            key={_id}
-                            listingId={_id}
-                            creator={creator}
-                            listingPhotoPaths={listingPhotoPaths}
-                            city={city}
-                            province={province}
-                            country={country}
-                            category={category}
-                            type={type}
-                            price={price}
-                            booking={booking}
+                            key={listing._id}
+                            listingId={listing._id}
+                            creator={listing.creator}
+                            listingPhotoPaths={listing.listingPhotoPaths}
+                            city={listing.city}
+                            province={listing.province}
+                            country={listing.country}
+                            category={listing.category}
+                            type={listing.type}
+                            price={listing.price}
+                            title={listing.title}
+                            isFeatured={listing.isFeatured}
+                            bookingType={listing.bookingType}
+                            avgRating={listing.avgRating}
+                            reviewCount={listing.reviewCount}
+                            booking={listing.booking || false}
+                            prioritizeImage={index < 3}
                         />
                     ))}
                 </div>
@@ -71,7 +72,7 @@ const CategoryPage = () => {
                 </div>
             )}
         </div>
-    )
-}
+    );
+};
 
-export default CategoryPage
+export default CategoryPage;

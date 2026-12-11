@@ -32,6 +32,7 @@ const currencySlice = createSlice({
     rates: {},
     status: 'idle',
     error: null,
+    lastFetched: 0,
   },
   reducers: {
     setCurrency(state, action) {
@@ -52,6 +53,7 @@ const currencySlice = createSlice({
       .addCase(fetchRates.fulfilled, (state, action) => {
         state.status = 'succeeded';
         state.rates = action.payload;
+        state.lastFetched = Date.now();
       })
       .addCase(fetchRates.rejected, (state, action) => {
         state.status = 'failed';

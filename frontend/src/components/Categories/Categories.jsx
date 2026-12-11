@@ -13,7 +13,12 @@ const Categories = () => {
                 {categories?.slice(1, 8).map((category, index) => (
                     <Link to={`/properties/category/${category.label}`} key={index}>
                         <div className="category">
-                            <img src={category.img} alt={category.label} />
+                            <img
+                                src={category.img?.startsWith('/') ? category.img : `/${category.img}`}
+                                alt={category.label}
+                                loading="lazy"
+                                decoding="async"
+                            />
                             <div className="overlay"></div>
                             <div className="category_text">
                                 <div className="category_text_icon">

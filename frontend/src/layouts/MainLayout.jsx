@@ -10,6 +10,9 @@ const MainLayout = () => {
 
     useEffect(() => {
         document.body.setAttribute('data-theme', theme);
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.backgroundColor = theme === 'dark' ? '#0c130f' : '#ffffff';
+        document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
         localStorage.setItem('theme', theme);
     }, [theme]);
 

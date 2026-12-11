@@ -1,53 +1,58 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import '../../styles/List.scss';
 import ListingCard from '../../components/ListingCard/ListingCard';
-import Loader from '../../components/Loader/Loader';
+import ListingCardSkeleton from '../../components/ListingCard/ListingCardSkeleton';
 import { useDispatch, useSelector } from 'react-redux';
-import { setListings } from '../../redux/state';
+import { useSearchParams } from 'react-router-dom';
 import { categories } from '../../data';
-import { BACKEND_BASE_URL } from '../../config/constants';
+import { store } from '../../redux/store';
+import { fetchAllListings } from '../../utils/listingsCache';
 
 const ExplorePage = () => {
-    const [selectedCategory, setSelectedCategory] = useState('All');
+    const [searchParams] = useSearchParams();
+    const initialCategory = searchParams.get('category') || 'All';
+    const [selectedCategory, setSelectedCategory] = useState(initialCategory);
     const [sortBy, setSortBy] = useState('newest');
     const dispatch = useDispatch();
-    const listings = useSelector((state) => state.user.listings || []);
-    const [loading, setLoading] = useState(listings.length === 0);
-
-    const getExploreListings = async () => {
-        try {
-            const url = selectedCategory !== 'All'
-                ? `${BACKEND_BASE_URL}/properties?category=${selectedCategory}`
-                : `${BACKEND_BASE_URL}/properties`;
-            const response = await fetch(url, { method: 'GET' });
-            const data = await response.json();
-            dispatch(setListings(data));
-            setLoading(false);
-        } catch (error) {
-            console.log('Explore listings fetch failed!', error);
-            setLoading(false);
-        }
-    };
+    const allListings = useSelector((state) => state.user.allListings || []);
+    const listingsLoaded = useSelector((state) => state.user.listingsLoaded);
 
     useEffect(() => {
-        setLoading(listings.length === 0);
-        getExploreListings();
-    }, [selectedCategory]);
+        const paramCat = searchParams.get('category');
+        if (paramCat) {
+            setSelectedCategory(paramCat);
+        }
+    }, [searchParams]);
 
-    const uniqueListings = Array.from(
-        new Map(listings.map((item) => [item._id?.toString() || item._id, item])).values()
+    useEffect(() => {
+        fetchAllListings(dispatch, store.getState);
+    }, [dispatch]);
+
+    const sortedListings = useMemo(() => {
+        const filtered = selectedCategory === 'All'
+            ? allListings
+            : allListings.filter((item) => item.category === selectedCategory);
+
+        const uniqueListings = Array.from(
+            new Map(filtered.map((item) => [item._id?.toString() || item._id, item])).values()
+        );
+
+        return [...uniqueListings].sort((a, b) => {
+            if (sortBy === 'price-low') return a.price - b.price;
+            if (sortBy === 'price-high') return b.price - a.price;
+            if (sortBy === 'newest') return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+            return 0;
+        });
+    }, [allListings, selectedCategory, sortBy]);
+
+    const categoryList = useMemo(
+        () => Array.from(new Set(categories.map((c) => c.label))),
+        []
     );
 
-    const sortedListings = [...uniqueListings].sort((a, b) => {
-        if (sortBy === 'price-low') return a.price - b.price;
-        if (sortBy === 'price-high') return b.price - a.price;
-        if (sortBy === 'newest') return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-        return 0;
-    });
+    const isInitialLoading = !listingsLoaded && allListings.length === 0;
 
-    const categoryList = Array.from(new Set(categories.map((c) => c.label)));
-
-    return loading ? <Loader /> : (
+    return (
         <div className="list-page explore-page">
             <h1 className="title-list">Explore Properties</h1>
             <p className="explore-subtitle">Discover vacation rentals across all categories</p>
@@ -84,9 +89,13 @@ const ExplorePage = () => {
                 </select>
             </div>
 
-            <div className="list">
-                {sortedListings.length > 0 ? (
-                    sortedListings.map(({ _id, creator, listingPhotoPaths, city, province, country, category, type, price, title, isFeatured, bookingType, avgRating, reviewCount, booking = false }) => (
+            <div className="list property-grid">
+                {isInitialLoading ? (
+                    Array.from({ length: 9 }).map((_, idx) => (
+                        <ListingCardSkeleton key={idx} />
+                    ))
+                ) : sortedListings.length > 0 ? (
+                    sortedListings.map(({ _id, creator, listingPhotoPaths, city, province, country, category, type, price, title, isFeatured, bookingType, avgRating, reviewCount, booking = false }, index) => (
                         <ListingCard
                             key={_id}
                             listingId={_id}
@@ -104,6 +113,7 @@ const ExplorePage = () => {
                             avgRating={avgRating}
                             reviewCount={reviewCount}
                             booking={booking}
+                            prioritizeImage={index < 3}
                         />
                     ))
                 ) : (

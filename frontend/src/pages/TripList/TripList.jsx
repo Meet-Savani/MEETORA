@@ -9,6 +9,7 @@ import { apiFetch, apiPatch, apiPost, apiPut, apiDelete, openAuthenticatedPdf } 
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { calculateBookingNights } from '../../utils/bookingHelper';
+import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
 
 const TripList = () => {
     const userId = useSelector((state) => state.user.user?._id);
@@ -58,11 +59,15 @@ const TripList = () => {
         };
         window.addEventListener('focus', handleFocus);
         document.addEventListener('visibilitychange', handleFocus);
+        const unsubscribe = subscribeSync(() => {
+            getTripList();
+        });
 
         return () => {
             clearInterval(pollInterval);
             window.removeEventListener('focus', handleFocus);
             document.removeEventListener('visibilitychange', handleFocus);
+            unsubscribe();
         };
     }, [userId]);
 
@@ -105,6 +110,7 @@ const TripList = () => {
 
             if (response.ok) {
                 dispatch(setToast({ message: "Trip cancelled successfully. Refund has been initiated.", type: "success" }));
+                broadcastSync('BOOKING_UPDATED', { bookingId: tripToCancel._id, status: 'cancelled' });
                 setCancelModalOpen(false);
                 setTripToCancel(null);
                 getTripList();

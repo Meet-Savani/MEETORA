@@ -42,5 +42,9 @@ const ReviewSchema = new mongoose.Schema(
     }
 );
 
+ReviewSchema.index({ listingId: 1, reviewerType: 1 });
+ReviewSchema.index({ hostId: 1, reviewerType: 1 });
+ReviewSchema.index({ customerId: 1 });
+
 const Review = mongoose.model("Review", ReviewSchema);
 module.exports = Review;

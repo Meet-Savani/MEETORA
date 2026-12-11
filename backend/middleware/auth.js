@@ -6,6 +6,13 @@ const extractToken = (req) => {
     if (authHeader && authHeader.startsWith('Bearer ')) {
         return authHeader.slice(7);
     }
+    const cookieHeader = req.headers.cookie;
+    if (cookieHeader) {
+        const match = cookieHeader.split(';').map(c => c.trim()).find(c => c.startsWith('meetora_token='));
+        if (match) {
+            return decodeURIComponent(match.slice('meetora_token='.length));
+        }
+    }
     return null;
 };
 

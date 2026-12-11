@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { useNavigate, useParams } from 'react-router-dom';
 import Loader from '../../components/Loader/Loader';
@@ -6,7 +6,7 @@ import {
     Dashboard, People, HomeWork, ReceiptLong, CheckCircle,
     Cancel, Star, StarBorder, BarChart as ChartIcon, Receipt, Campaign, AddCircle, Delete, Edit,
     LocalOffer, Percent, RateReview, Flag, SupportAgent, ListAlt, Home, Menu, OpenInNew, Visibility,
-    FilterList, KeyboardArrowDown, AssignmentInd, ChatBubbleOutline, NotificationsNone
+    FilterList, KeyboardArrowDown, AssignmentInd, ChatBubbleOutline, NotificationsNone, AccountBalanceWallet, Search
 } from '@mui/icons-material';
 import { Dialog, DialogTitle, DialogContent, DialogActions, Button } from '@mui/material';
 import { setToast } from '../../redux/state';
@@ -19,6 +19,7 @@ import ThemeToggle from '../../components/ThemeToggle/ThemeToggle';
 import { resolveImageUrl } from '../../utils/image';
 import { normalizeAmenities } from '../../utils/amenities';
 import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
+import { invalidateListingsClientCache } from '../../utils/listingsCache';
 import { calculateBookingNights } from '../../utils/bookingHelper';
 
 const DonutChart = ({ data = [], colors = [] }) => {
@@ -55,6 +56,7 @@ const DonutChart = ({ data = [], colors = [] }) => {
                     width="180" 
                     height="180" 
                     viewBox="0 0 42 42" 
+                    onMouseLeave={() => setHoveredIdx(null)}
                     style={{ transform: 'rotate(-90deg)', width: '100%', height: '100%', overflow: 'visible' }}
                 >
                     {/* Background track circle */}
@@ -101,6 +103,7 @@ const DonutChart = ({ data = [], colors = [] }) => {
                                     strokeDasharray={slice.strokeDasharray}
                                     strokeDashoffset={slice.strokeDashoffset}
                                     onMouseEnter={() => setHoveredIdx(idx)}
+                                    onMouseLeave={() => setHoveredIdx(null)}
                                     style={{
                                         cursor: 'pointer',
                                         pointerEvents: 'stroke'
@@ -312,7 +315,7 @@ const BarChart = ({ data = [] }) => {
                                         fill="var(--bg-color, #fff)"
                                         style={{ fontSize: '10px', fontWeight: 'bold' }}
                                     >
-                                        ${item.revenue.toLocaleString()}
+                                        ${Number(item.revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </text>
                                 </g>
                             )}
@@ -401,6 +404,11 @@ const AdminDashboard = () => {
 
     // Host Requests state
     const [hostRequests, setHostRequests] = useState([]);
+    // Per-Host Earnings state
+    const [hostEarnings, setHostEarnings] = useState([]);
+    const [hostEarningsSearch, setHostEarningsSearch] = useState("");
+    const [hostEarningsSort, setHostEarningsSort] = useState("net-desc");
+    const [selectedHostIncome, setSelectedHostIncome] = useState(null);
     // Unread notifications count
     const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
 
@@ -414,118 +422,167 @@ const AdminDashboard = () => {
 
     useEffect(() => {
         document.body.setAttribute('data-theme', theme);
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.style.backgroundColor = theme === 'dark' ? '#0c130f' : '#ffffff';
+        document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
         localStorage.setItem('theme', theme);
     }, [theme]);
 
-    const fetchAllData = async () => {
-        try {
-            // Parallel fetch using Promise.all
-            const [
-                statsRes,
-                usersRes,
-                propRes,
-                bookRes,
-                couponsRes,
-                settingsRes,
-                reviewsRes,
-                reportsRes,
-                hostReqRes,
-                notifRes
-            ] = await Promise.all([
-                apiFetch('/admin/stats').catch(e => null),
-                apiFetch('/admin/users').catch(e => null),
-                apiFetch('/admin/properties').catch(e => null),
-                apiFetch('/admin/bookings').catch(e => null),
-                apiFetch('/admin/coupons').catch(e => null),
-                apiFetch('/admin/settings').catch(e => null),
-                apiFetch('/admin/reviews').catch(e => null),
-                apiFetch('/admin/reports').catch(e => null),
-                apiFetch('/admin/host-requests').catch(e => null),
-                user?._id ? apiFetch(`/notifications/${user._id}`).catch(e => null) : null
-            ]);
+    const isFetchingRef = useRef(false);
 
-            if (statsRes && statsRes.ok) {
-                const statsData = await statsRes.json();
-                setStats(statsData.stats || {});
-                setGrowthStats(statsData.growthStats || {});
-                setCategoryStats(statsData.categoryStats || []);
-                setUserRoleStats(statsData.userRoleStats || []);
-                setBookingStatusStats(statsData.bookingStatusStats || []);
-                setPropertyStatusStats(statsData.propertyStatusStats || []);
-                setPropertyTypeStats(statsData.propertyTypeStats || []);
-                setPropertyCategoryStats(statsData.propertyCategoryStats || []);
-                setMonthlyStats(statsData.monthlyStats || []);
-            }
-            if (usersRes && usersRes.ok) {
-                const usersData = await usersRes.json();
-                setUsers(dataSort(usersData.users || []));
-            }
-            if (propRes && propRes.ok) {
-                const propData = await propRes.json();
-                setProperties(dataSort(propData.properties || []));
-            }
-            if (bookRes && bookRes.ok) {
-                const bookData = await bookRes.json();
-                setBookings(dataSort(bookData.bookings || []));
-            }
-            if (couponsRes && couponsRes.ok) {
-                const couponsData = await couponsRes.json();
-                setCoupons(couponsData.coupons || []);
-            }
-            if (settingsRes && settingsRes.ok) {
-                const settingsData = await settingsRes.json();
-                const s = settingsData.settings || {};
-                setPlatformFeePercent(s.platformFeePercent ?? 5);
-                setHostFeePercent(s.hostFeePercent ?? 3);
-                setGuestFeePercent(s.guestFeePercent ?? 0);
-            }
-            if (reviewsRes && reviewsRes.ok) {
-                const reviewsData = await reviewsRes.json();
-                setReviews(reviewsData.reviews || []);
-            }
-            if (reportsRes && reportsRes.ok) {
-                const reportsData = await reportsRes.json();
-                setReports(reportsData.reports || []);
-            }
-            if (hostReqRes && hostReqRes.ok) {
-                const hostReqData = await hostReqRes.json();
-                setHostRequests(hostReqData.requests || []);
-            }
-            if (notifRes && notifRes.ok) {
-                const notifData = await notifRes.json();
-                const fetchedNotifs = notifData.notifications || [];
-                setUnreadNotifsCount(fetchedNotifs.filter(n => !n.isRead).length);
-            }
+    const dataSort = (arr) => {
+        return [...arr].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    };
+
+    const fetchCoreAdminState = async () => {
+        const [statsRes, usersRes, propRes, hostReqRes] = await Promise.all([
+            apiFetch('/admin/stats').catch(() => null),
+            apiFetch('/admin/users').catch(() => null),
+            apiFetch('/admin/properties').catch(() => null),
+            apiFetch('/admin/host-requests').catch(() => null),
+        ]);
+
+        if (statsRes && statsRes.ok) {
+            const statsData = await statsRes.json();
+            setStats(statsData.stats || {});
+            setGrowthStats(statsData.growthStats || {});
+            setCategoryStats(statsData.categoryStats || []);
+            setUserRoleStats(statsData.userRoleStats || []);
+            setBookingStatusStats(statsData.bookingStatusStats || []);
+            setPropertyStatusStats(statsData.propertyStatusStats || []);
+            setPropertyTypeStats(statsData.propertyTypeStats || []);
+            setPropertyCategoryStats(statsData.propertyCategoryStats || []);
+            setMonthlyStats(statsData.monthlyStats || []);
+        }
+        if (usersRes && usersRes.ok) {
+            const usersData = await usersRes.json();
+            setUsers(dataSort(usersData.users || []));
+        }
+        if (propRes && propRes.ok) {
+            const propData = await propRes.json();
+            setProperties(dataSort(propData.properties || []));
+        }
+        if (hostReqRes && hostReqRes.ok) {
+            const hostReqData = await hostReqRes.json();
+            setHostRequests(hostReqData.requests || []);
+        }
+    };
+
+    const fetchAllData = async () => {
+        if (isFetchingRef.current) return;
+        isFetchingRef.current = true;
+
+        try {
+            const coreTasks = [
+                apiFetch('/admin/stats').then(async (res) => {
+                    if (!res?.ok) return;
+                    const statsData = await res.json();
+                    setStats(statsData.stats || {});
+                    setGrowthStats(statsData.growthStats || {});
+                    setCategoryStats(statsData.categoryStats || []);
+                    setUserRoleStats(statsData.userRoleStats || []);
+                    setBookingStatusStats(statsData.bookingStatusStats || []);
+                    setPropertyStatusStats(statsData.propertyStatusStats || []);
+                    setPropertyTypeStats(statsData.propertyTypeStats || []);
+                    setPropertyCategoryStats(statsData.propertyCategoryStats || []);
+                    setMonthlyStats(statsData.monthlyStats || []);
+                }).catch(() => {}),
+                apiFetch('/admin/users').then(async (res) => {
+                    if (!res?.ok) return;
+                    const usersData = await res.json();
+                    setUsers(dataSort(usersData.users || []));
+                }).catch(() => {}),
+                apiFetch('/admin/properties').then(async (res) => {
+                    if (!res?.ok) return;
+                    const propData = await res.json();
+                    setProperties(dataSort(propData.properties || []));
+                }).catch(() => {}),
+                apiFetch('/admin/host-requests').then(async (res) => {
+                    if (!res?.ok) return;
+                    const hostReqData = await res.json();
+                    setHostRequests(hostReqData.requests || []);
+                }).catch(() => {}),
+            ];
+
+            const secondaryTasks = [
+                apiFetch('/admin/bookings').then(async (res) => {
+                    if (!res?.ok) return;
+                    const bookData = await res.json();
+                    setBookings(dataSort(bookData.bookings || []));
+                }).catch(() => {}),
+                apiFetch('/admin/coupons').then(async (res) => {
+                    if (!res?.ok) return;
+                    const couponsData = await res.json();
+                    setCoupons(couponsData.coupons || []);
+                }).catch(() => {}),
+                apiFetch('/admin/settings').then(async (res) => {
+                    if (!res?.ok) return;
+                    const settingsData = await res.json();
+                    const s = settingsData.settings || {};
+                    setPlatformFeePercent(s.platformFeePercent ?? 5);
+                    setHostFeePercent(s.hostFeePercent ?? 3);
+                    setGuestFeePercent(s.guestFeePercent ?? 0);
+                }).catch(() => {}),
+                apiFetch('/admin/reviews').then(async (res) => {
+                    if (!res?.ok) return;
+                    const reviewsData = await res.json();
+                    setReviews(reviewsData.reviews || []);
+                }).catch(() => {}),
+                apiFetch('/admin/reports').then(async (res) => {
+                    if (!res?.ok) return;
+                    const reportsData = await res.json();
+                    setReports(reportsData.reports || []);
+                }).catch(() => {}),
+                apiFetch('/admin/host-earnings').then(async (res) => {
+                    if (!res?.ok) return;
+                    const earningsData = await res.json();
+                    setHostEarnings(earningsData.hostEarnings || []);
+                }).catch(() => {}),
+                user?._id
+                    ? apiFetch(`/notifications/${user._id}`).then(async (res) => {
+                        if (!res?.ok) return;
+                        const notifData = await res.json();
+                        const fetchedNotifs = notifData.notifications || [];
+                        setUnreadNotifsCount(fetchedNotifs.filter(n => !n.isRead).length);
+                    }).catch(() => {})
+                    : Promise.resolve(),
+            ];
+
+            // Unblock UI as soon as core data finishes instead of waiting on all 10 endpoints
+            await Promise.all(coreTasks);
+            setLoading(false);
+            await Promise.all(secondaryTasks);
         } catch (err) {
             console.error("Error loading administrative data:", err);
         } finally {
             setLoading(false);
+            isFetchingRef.current = false;
         }
-    };
-
-    const dataSort = (arr) => {
-        return [...arr].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
     };
 
     useEffect(() => {
         if (user && user.role === 'admin') {
             fetchAllData();
 
-            // Real-time synchronization for admin monitoring (instant sync + 3s fallback)
+            // Background sync every 10s when tab is visible; instant cross-tab updates via subscribeSync
             const pollInterval = setInterval(() => {
                 if (document.visibilityState === 'visible') {
                     fetchAllData();
                 }
-            }, 3000);
+            }, 10000);
 
             const handleFocus = () => {
-                fetchAllData();
+                if (document.visibilityState === 'visible') {
+                    fetchAllData();
+                }
             };
             window.addEventListener('focus', handleFocus);
             document.addEventListener('visibilitychange', handleFocus);
 
-            const unsubscribe = subscribeSync(() => {
-                fetchAllData();
+            const unsubscribe = subscribeSync((event) => {
+                if (!event?.isSameTab) {
+                    fetchAllData();
+                }
             });
 
             return () => {
@@ -566,12 +623,17 @@ const AdminDashboard = () => {
             const res = await apiPatch(`/admin/users/${userId}/role`, { role: targetRole });
             const data = await res.json();
             if (res.ok) {
+                const updatedUser = data.user;
+                setUsers(prev => prev.map(u => (u._id === userId ? { ...u, ...(updatedUser || {}), role: targetRole, hostRequestStatus: targetRole === 'host' ? 'approved' : 'none' } : u)));
+                if (targetRole === 'host') {
+                    setHostRequests(prev => prev.filter(r => r._id !== userId));
+                }
                 dispatch(setToast({ 
                     message: data.message || `Role for ${userName} changed to ${targetRole}.`, 
                     type: "success" 
                 }));
-                broadcastSync('USER_ROLE_UPDATED', { userId, role: targetRole });
-                fetchAllData();
+                broadcastSync('USER_ROLE_UPDATED', { userId, role: targetRole, user: updatedUser });
+                fetchCoreAdminState();
             } else {
                 dispatch(setToast({ 
                     message: data.message || "Failed to update user role.", 
@@ -588,8 +650,15 @@ const AdminDashboard = () => {
         try {
             const res = await apiPatch(`/admin/users/${userId}/verify`, {});
             if (res.ok) {
+                const data = await res.json();
+                const updatedUser = data.user;
+                if (updatedUser) {
+                    setUsers(prev => prev.map(u => (u._id === userId ? { ...u, ...updatedUser } : u)));
+                    setHostRequests(prev => prev.filter(r => r._id !== userId));
+                }
                 dispatch(setToast({ message: "Role toggled successfully.", type: "success" }));
-                fetchAllData();
+                broadcastSync('USER_ROLE_UPDATED', { userId, role: updatedUser?.role, user: updatedUser });
+                fetchCoreAdminState();
             }
         } catch (err) {
             console.error(err);
@@ -600,9 +669,12 @@ const AdminDashboard = () => {
         try {
             const res = await apiPatch(`/admin/properties/${listingId}/approve`, { action });
             if (res.ok) {
+                setProperties(prev => prev.map(p => (p._id === listingId ? { ...p, isApproved: action } : p)));
+                setSelectedProperty(prev => (prev && prev._id === listingId ? { ...prev, isApproved: action } : prev));
+                invalidateListingsClientCache(dispatch);
                 dispatch(setToast({ message: `Listing ${action} successfully.`, type: "success" }));
                 broadcastSync('PROPERTY_MODERATED', { listingId, action });
-                fetchAllData();
+                fetchCoreAdminState();
             }
         } catch (err) {
             console.error(err);
@@ -613,8 +685,14 @@ const AdminDashboard = () => {
         try {
             const res = await apiPatch(`/admin/properties/${listingId}/feature`, {});
             if (res.ok) {
+                const data = await res.json();
+                const nextFeatured = data?.listing?.isFeatured;
+                setProperties(prev => prev.map(p => (p._id === listingId ? { ...p, isFeatured: nextFeatured !== undefined ? nextFeatured : !p.isFeatured } : p)));
+                setSelectedProperty(prev => (prev && prev._id === listingId ? { ...prev, isFeatured: nextFeatured !== undefined ? nextFeatured : !prev.isFeatured } : prev));
+                invalidateListingsClientCache(dispatch);
                 dispatch(setToast({ message: "Featured status changed successfully.", type: "success" }));
-                fetchAllData();
+                broadcastSync('PROPERTY_UPDATED', { listingId });
+                fetchCoreAdminState();
             }
         } catch (err) {
             console.error(err);
@@ -632,7 +710,9 @@ const AdminDashboard = () => {
         try {
             const res = await apiPatch(`/admin/bookings/${bookingId}/refund`, {});
             if (res.ok) {
+                setBookings(prev => prev.map(b => (b._id === bookingId ? { ...b, status: 'cancelled' } : b)));
                 dispatch(setToast({ message: "Booking cancelled and refund processed.", type: "success" }));
+                broadcastSync('BOOKING_UPDATED', { bookingId, status: 'cancelled' });
                 fetchAllData();
             }
         } catch (err) {
@@ -799,14 +879,18 @@ const AdminDashboard = () => {
         try {
             const res = await apiPatch(`/admin/reports/${reportId}`, { status });
             if (res.ok) {
+                setReports(prev => prev.map(r => (r._id === reportId ? { ...r, status } : r)));
                 if (status === 'resolved' && listingId) {
                     // Suspend listing
                     await apiPatch(`/admin/properties/${listingId}/approve`, { action: 'suspended' });
+                    setProperties(prev => prev.map(p => (p._id === listingId ? { ...p, isApproved: 'suspended' } : p)));
+                    invalidateListingsClientCache(dispatch);
+                    broadcastSync('PROPERTY_MODERATED', { listingId, action: 'suspended' });
                     dispatch(setToast({ message: "Report resolved and listing suspended.", type: "success" }));
                 } else {
                     dispatch(setToast({ message: `Report ${status} successfully.`, type: "success" }));
                 }
-                fetchAllData();
+                fetchCoreAdminState();
             } else {
                 dispatch(setToast({ message: "Error resolving report.", type: "error" }));
             }
@@ -820,9 +904,14 @@ const AdminDashboard = () => {
         try {
             const res = await apiPatch(`/admin/users/${userId}/approve-host`, {});
             if (res.ok) {
+                const data = await res.json().catch(() => ({}));
+                const updatedUser = data.user;
+                setHostRequests(prev => prev.filter(r => r._id !== userId));
+                setUsers(prev => prev.map(u => (u._id === userId ? { ...u, ...(updatedUser || {}), role: 'host', hostRequestStatus: 'approved' } : u)));
+                setStats(prev => ({ ...prev, totalHosts: (prev.totalHosts || 0) + 1 }));
                 dispatch(setToast({ message: "Host application approved successfully.", type: "success" }));
-                broadcastSync('HOST_STATUS_UPDATED', { userId, status: 'approved' });
-                fetchAllData();
+                broadcastSync('HOST_STATUS_UPDATED', { userId, status: 'approved', user: updatedUser });
+                fetchCoreAdminState();
             } else {
                 dispatch(setToast({ message: "Failed to approve host.", type: "error" }));
             }
@@ -835,9 +924,13 @@ const AdminDashboard = () => {
         try {
             const res = await apiPatch(`/admin/users/${userId}/reject-host`, {});
             if (res.ok) {
+                const data = await res.json().catch(() => ({}));
+                const updatedUser = data.user;
+                setHostRequests(prev => prev.filter(r => r._id !== userId));
+                setUsers(prev => prev.map(u => (u._id === userId ? { ...u, ...(updatedUser || {}), hostRequestStatus: 'rejected' } : u)));
                 dispatch(setToast({ message: "Host application rejected.", type: "success" }));
-                broadcastSync('HOST_STATUS_UPDATED', { userId, status: 'rejected' });
-                fetchAllData();
+                broadcastSync('HOST_STATUS_UPDATED', { userId, status: 'rejected', user: updatedUser });
+                fetchCoreAdminState();
             } else {
                 dispatch(setToast({ message: "Failed to reject host.", type: "error" }));
             }
@@ -887,6 +980,13 @@ const AdminDashboard = () => {
     const pendingHostRequestsCount = hostRequests.length;
     const pendingReportsCount = reports.filter(r => r.status === 'pending').length;
 
+    const formatHostAmount = (val, isDeduction = false) => {
+        const num = Number(val || 0);
+        if (num === 0) return '-';
+        const formatted = `$${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        return isDeduction ? `-${formatted}` : formatted;
+    };
+
     return loading ? <Loader /> : (
         <div className="admin-dashboard-page">
             {/* Sidebar backdrop overlay for mobile drawer */}
@@ -926,6 +1026,13 @@ const AdminDashboard = () => {
                         title="Analysis"
                     >
                         <ChartIcon /> <span className="menu-text">Analysis</span>
+                    </button>
+                    <button
+                        className={activeTab === "host-earnings" ? "menu-item active" : "menu-item"}
+                        onClick={() => { navigate("/admin/host-earnings"); setMobileSidebarOpen(false); }}
+                        title="Host Earnings"
+                    >
+                        <AccountBalanceWallet /> <span className="menu-text">Host Earnings</span>
                     </button>
                     <button
                         className={activeTab === "users" ? "menu-item active" : "menu-item"}
@@ -1051,18 +1158,22 @@ const AdminDashboard = () => {
                         <div className="category-revenue-card">
                             <h3>Revenue by Property Category</h3>
                             <div className="category-list">
-                                {categoryStats.map(cat => {
-                                    const percent = stats.totalRevenue > 0 ? (cat.value / stats.totalRevenue) * 100 : 0;
-                                    return (
-                                        <div className="cat-item" key={cat.name}>
-                                            <span className="cat-name">{cat.name}</span>
-                                            <div className="progress-bar-bg">
-                                                <div className="progress-bar-fill" style={{ width: `${percent}%` }}></div>
+                                {[...categoryStats]
+                                    .sort((a, b) => (b.value || 0) - (a.value || 0))
+                                    .map(cat => {
+                                        const percent = stats.totalRevenue > 0
+                                            ? Math.min(100, Math.max(0, (cat.value / stats.totalRevenue) * 100))
+                                            : 0;
+                                        return (
+                                            <div className="cat-item" key={cat.name}>
+                                                <span className="cat-name">{cat.name}</span>
+                                                <div className="progress-bar-bg">
+                                                    <div className="progress-bar-fill" style={{ width: `${percent}%` }}></div>
+                                                </div>
+                                                <span className="cat-val">${Number(cat.value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                             </div>
-                                            <span className="cat-val">${cat.value.toLocaleString()}</span>
-                                        </div>
-                                    );
-                                })}
+                                        );
+                                    })}
                             </div>
                         </div>
                     </div>
@@ -1165,13 +1276,30 @@ const AdminDashboard = () => {
                                         return (
                                             <div className="table-actions user-role-actions">
                                                 {u.role === 'host' ? (
-                                                    <button 
-                                                        className="role-action-btn demote-user-btn"
-                                                        onClick={() => handleRoleChangeRequest(u._id, 'user', fullName, 'host')}
-                                                        title="Convert role from Host to User"
-                                                    >
-                                                        Make User
-                                                    </button>
+                                                    <>
+                                                        <button
+                                                            className="table-action-btn view-btn"
+                                                            style={{ background: 'rgba(34, 197, 94, 0.12)', color: '#16a34a', border: '1px solid rgba(34, 197, 94, 0.3)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600, fontSize: '12px' }}
+                                                            onClick={() => {
+                                                                const match = hostEarnings.find(h => h.hostId === u._id?.toString());
+                                                                if (match) {
+                                                                    setSelectedHostIncome(match);
+                                                                } else {
+                                                                    navigate('/admin/host-earnings');
+                                                                }
+                                                            }}
+                                                            title="Inspect host income breakdown"
+                                                        >
+                                                            Income
+                                                        </button>
+                                                        <button 
+                                                            className="role-action-btn demote-user-btn"
+                                                            onClick={() => handleRoleChangeRequest(u._id, 'user', fullName, 'host')}
+                                                            title="Convert role from Host to User"
+                                                        >
+                                                            Make User
+                                                        </button>
+                                                    </>
                                                 ) : (
                                                     <button 
                                                         className="role-action-btn make-host-btn"
@@ -1367,7 +1495,7 @@ const AdminDashboard = () => {
                                     sortable: true, 
                                     render: (p) => (
                                         <div className="pricing-cell">
-                                            <span className="price-amount">${p.price}</span>
+                                            <span className="price-amount">${Number(p.price || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                             <span className="price-period">/ night</span>
                                         </div>
                                     ) 
@@ -1729,7 +1857,7 @@ const AdminDashboard = () => {
                             </div>
 
                             <div style={{ background: 'var(--card-bg, #fff)', padding: '24px', borderRadius: '16px', border: '1px solid var(--border-color, #edf2f7)', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
-                                <h3>Active Coupon Codes</h3>
+                                <h3>All Coupon Codes</h3>
                                 <DataTable
                                     columns={[
                                         { key: 'code', label: 'Code', sortable: true, render: (c) => <strong>{c.code}</strong> },
@@ -1737,12 +1865,40 @@ const AdminDashboard = () => {
                                         { key: 'usageCount', label: 'Qty / Used', sortable: true, render: (c) => `${c.usageCount} / ${c.usageLimit || '∞'}` },
                                         { key: 'startDate', label: 'Duration', sortable: true, render: (c) => `${new Date(c.startDate).toLocaleDateString()} - ${new Date(c.endDate).toLocaleDateString()}` },
                                         { key: 'isActive', label: 'Status', sortable: true, render: (c) => {
-                                            const isExpired = new Date(c.endDate) < new Date();
-                                            const isLimitFilled = c.usageLimit !== null && c.usageCount >= c.usageLimit;
-                                            const isEffectiveActive = c.isActive && !isExpired && !isLimitFilled;
+                                            const now = new Date();
+                                            const parseLocalDay = (val, endOfDay) => {
+                                                if (!val) return null;
+                                                const iso = new Date(val).toISOString().slice(0, 10);
+                                                const [y, m, d] = iso.split('-').map(Number);
+                                                return endOfDay
+                                                    ? new Date(y, m - 1, d, 23, 59, 59, 999)
+                                                    : new Date(y, m - 1, d, 0, 0, 0, 0);
+                                            };
+                                            const startDay = parseLocalDay(c.startDate, false);
+                                            const endDay = parseLocalDay(c.endDate, true);
+                                            const isExpired = Boolean(endDay && endDay < now);
+                                            const isNotStarted = Boolean(startDay && startDay > now);
+                                            const isLimitFilled = c.usageLimit !== null && c.usageLimit !== undefined && (c.usageCount || 0) >= c.usageLimit;
+
+                                            let label = 'Active';
+                                            let badgeClass = 'active-coupon';
+                                            if (isExpired) {
+                                                label = 'Expired';
+                                                badgeClass = 'inactive-coupon';
+                                            } else if (isLimitFilled) {
+                                                label = 'Limit Reached';
+                                                badgeClass = 'inactive-coupon';
+                                            } else if (!c.isActive) {
+                                                label = 'Inactive';
+                                                badgeClass = 'inactive-coupon';
+                                            } else if (isNotStarted) {
+                                                label = 'Scheduled';
+                                                badgeClass = 'scheduled-coupon';
+                                            }
+
                                             return (
-                                                <span className={`status-badge-table ${isEffectiveActive ? 'active-coupon' : 'inactive-coupon'}`}>
-                                                    {isExpired ? 'EXPIRED' : isLimitFilled ? 'FILLED (INACTIVE)' : c.isActive ? 'ACTIVE' : 'INACTIVE'}
+                                                <span className={`status-badge-table ${badgeClass}`}>
+                                                    {label}
                                                 </span>
                                             );
                                         }},
@@ -2011,6 +2167,244 @@ const AdminDashboard = () => {
                     </div>
                 )}
 
+                {/* 11. HOST EARNINGS & NET INCOME VIEW */}
+                {activeTab === "host-earnings" && (() => {
+                    const totalGross = hostEarnings.reduce((s, h) => s + Number(h.grossRevenue || 0), 0);
+                    const totalTax = hostEarnings.reduce((s, h) => s + Number(h.totalTax || 0), 0);
+                    const totalPlatform = hostEarnings.reduce((s, h) => s + Number(h.totalPlatformFee || 0), 0);
+                    const totalExtra = hostEarnings.reduce((s, h) => s + Number(h.totalOtherCharges || 0), 0);
+                    const totalDeductions = totalTax + totalPlatform + totalExtra;
+                    const totalNet = hostEarnings.reduce((s, h) => s + Number(h.netIncome || 0), 0);
+
+                    const query = hostEarningsSearch.trim().toLowerCase();
+                    const filteredHosts = hostEarnings
+                        .filter((h) => {
+                            if (!query) return true;
+                            const name = `${h.firstName || ''} ${h.lastName || ''}`.toLowerCase();
+                            const email = (h.email || '').toLowerCase();
+                            return name.includes(query) || email.includes(query);
+                        })
+                        .sort((a, b) => {
+                            if (hostEarningsSort === 'net-desc') return (b.netIncome || 0) - (a.netIncome || 0);
+                            if (hostEarningsSort === 'gross-desc') return (b.grossRevenue || 0) - (a.grossRevenue || 0);
+                            if (hostEarningsSort === 'bookings-desc') return (b.totalBookings || 0) - (a.totalBookings || 0);
+                            if (hostEarningsSort === 'name-asc') return `${a.firstName} ${a.lastName}`.localeCompare(`${b.firstName} ${b.lastName}`);
+                            return 0;
+                        });
+
+                    return (
+                        <div className="tab-view host-earnings-tab">
+                            <div className="tab-header-flex">
+                                <div>
+                                    <h1>Host Earnings</h1>
+                                    <p className="tab-subtitle">Check each host's net income after platform fee, GST tax, and extra charges.</p>
+                                </div>
+                            </div>
+
+                            <div className="host-earnings-summary-grid">
+                                <div className="summary-kpi-card">
+                                    <span className="kpi-label">Gross Bookings</span>
+                                    <span className="kpi-value">{formatHostAmount(totalGross)}</span>
+                                    <span className="kpi-sub">Total guest payments</span>
+                                </div>
+                                <div className="summary-kpi-card deduction-highlight">
+                                    <span className="kpi-label">Tax &amp; Fee Deductions</span>
+                                    <span className="kpi-value">{formatHostAmount(totalDeductions, true)}</span>
+                                    <span className="kpi-sub">Tax {formatHostAmount(totalTax)} · Fees {formatHostAmount(totalPlatform + totalExtra)}</span>
+                                </div>
+                                <div className="summary-kpi-card net-highlight">
+                                    <span className="kpi-label">Net Host Income</span>
+                                    <span className="kpi-value">{formatHostAmount(totalNet)}</span>
+                                    <span className="kpi-sub">After all taxes &amp; charges</span>
+                                </div>
+                                <div className="summary-kpi-card">
+                                    <span className="kpi-label">Active Hosts</span>
+                                    <span className="kpi-value">{hostEarnings.length}</span>
+                                    <span className="kpi-sub">{hostEarnings.reduce((s, h) => s + (h.totalBookings || 0), 0)} total bookings</span>
+                                </div>
+                            </div>
+
+                            <div className="host-earnings-toolbar">
+                                <div className="toolbar-search">
+                                    <Search />
+                                    <input
+                                        type="text"
+                                        placeholder="Search host by name or email..."
+                                        value={hostEarningsSearch}
+                                        onChange={(e) => setHostEarningsSearch(e.target.value)}
+                                    />
+                                </div>
+                                <div className="toolbar-controls">
+                                    <span className="host-count-pill">
+                                        Showing {filteredHosts.length} of {hostEarnings.length} hosts
+                                    </span>
+                                    <select
+                                        value={hostEarningsSort}
+                                        onChange={(e) => setHostEarningsSort(e.target.value)}
+                                        aria-label="Sort hosts"
+                                    >
+                                        <option value="net-desc">Sort: Highest Net Income</option>
+                                        <option value="gross-desc">Sort: Highest Gross</option>
+                                        <option value="bookings-desc">Sort: Most Bookings</option>
+                                        <option value="name-asc">Sort: Host Name (A–Z)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            {filteredHosts.length > 0 ? (
+                                <>
+                                    {/* Desktop / Large Screen Table View */}
+                                    <div className="host-earnings-table-desktop">
+                                        <div className="host-earnings-table-scroll">
+                                            <table className="host-earnings-table">
+                                                <thead>
+                                                    <tr>
+                                                        <th>Host</th>
+                                                        <th>Properties / Bookings</th>
+                                                        <th>Gross Revenue</th>
+                                                        <th>Tax (GST)</th>
+                                                        <th>Platform Fee</th>
+                                                        <th>Extra Charges</th>
+                                                        <th>Net Income</th>
+                                                        <th style={{ textAlign: 'right' }}>Bookings</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {filteredHosts.map((h) => {
+                                                        const name = `${h.firstName || ''} ${h.lastName || ''}`.trim() || 'Property Host';
+                                                        const initial = (h.firstName?.[0] || 'H').toUpperCase();
+                                                        return (
+                                                            <tr key={h.hostId}>
+                                                                <td>
+                                                                    <div className="table-host-cell">
+                                                                        {h.profileImagePath ? (
+                                                                            <img
+                                                                                src={resolveImageUrl(h.profileImagePath, '/assets/default.jpg')}
+                                                                                alt={name}
+                                                                                className="table-host-avatar"
+                                                                                onError={(e) => { e.target.onerror = null; e.target.src = '/assets/default.jpg'; }}
+                                                                            />
+                                                                        ) : (
+                                                                            <div className="table-host-initials">{initial}</div>
+                                                                        )}
+                                                                        <div className="table-host-meta">
+                                                                            <div className="table-host-name-row">
+                                                                                <strong>{name}</strong>
+                                                                                {h.isVerified && <span className="verified-host-tag">Verified</span>}
+                                                                            </div>
+                                                                            {h.email && <span className="table-host-email">{h.email}</span>}
+                                                                        </div>
+                                                                    </div>
+                                                                </td>
+                                                                <td>
+                                                                    <strong>{h.totalBookings}</strong> bookings
+                                                                    <div style={{ fontSize: '12px', color: 'var(--secondary-text-color)' }}>
+                                                                        {h.totalProperties} properties
+                                                                    </div>
+                                                                </td>
+                                                                <td><strong>{formatHostAmount(h.grossRevenue)}</strong></td>
+                                                                <td className="deduction-cell">{formatHostAmount(h.totalTax, true)}</td>
+                                                                <td className="deduction-cell">{formatHostAmount(h.totalPlatformFee, true)}</td>
+                                                                <td className="extra-cell">{formatHostAmount(h.totalOtherCharges, true)}</td>
+                                                                <td className="net-income-cell">{formatHostAmount(h.netIncome)}</td>
+                                                                <td style={{ textAlign: 'right' }}>
+                                                                    <button
+                                                                        type="button"
+                                                                        className="table-inspect-btn"
+                                                                        onClick={() => setSelectedHostIncome(h)}
+                                                                    >
+                                                                        <Visibility sx={{ fontSize: 15 }} /> View Bookings
+                                                                    </button>
+                                                                </td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    {/* Tablet & Mobile Responsive Card View */}
+                                    <div className="host-earnings-grid">
+                                        {filteredHosts.map((h) => {
+                                            const name = `${h.firstName || ''} ${h.lastName || ''}`.trim() || 'Property Host';
+                                            const initial = (h.firstName?.[0] || 'H').toUpperCase();
+                                            return (
+                                                <div className="host-earning-card" key={h.hostId}>
+                                                    <div className="host-card-top">
+                                                        <div className="host-identity">
+                                                            {h.profileImagePath ? (
+                                                                <img
+                                                                    src={resolveImageUrl(h.profileImagePath, '/assets/default.jpg')}
+                                                                    alt={name}
+                                                                    className="host-avatar"
+                                                                    onError={(e) => { e.target.onerror = null; e.target.src = '/assets/default.jpg'; }}
+                                                                />
+                                                            ) : (
+                                                                <div className="host-avatar-initials">{initial}</div>
+                                                            )}
+                                                            <div className="host-meta">
+                                                                <div className="host-name-line">
+                                                                    <strong title={name}>{name}</strong>
+                                                                    {h.isVerified && <span className="verified-host-tag">Verified</span>}
+                                                                </div>
+                                                                {h.email && <span className="host-email" title={h.email}>{h.email}</span>}
+                                                            </div>
+                                                        </div>
+                                                        <span className="host-counts-badge">
+                                                            {h.totalProperties} prop · {h.totalBookings} bkg
+                                                        </span>
+                                                    </div>
+
+                                                    <div className="host-net-callout">
+                                                        <div className="net-label-wrap">
+                                                            <span className="net-title">Net Income</span>
+                                                            <span className="net-sub">After platform fee, tax &amp; charges</span>
+                                                        </div>
+                                                        <span className="net-amount">{formatHostAmount(h.netIncome)}</span>
+                                                    </div>
+
+                                                    <div className="host-breakdown-rows">
+                                                        <div className="breakdown-item">
+                                                            <span>Gross Revenue</span>
+                                                            <strong>{formatHostAmount(h.grossRevenue)}</strong>
+                                                        </div>
+                                                        <div className="breakdown-item">
+                                                            <span>Tax (GST)</span>
+                                                            <strong className="deduction">{formatHostAmount(h.totalTax, true)}</strong>
+                                                        </div>
+                                                        <div className="breakdown-item">
+                                                            <span>Platform Fee</span>
+                                                            <strong className="deduction">{formatHostAmount(h.totalPlatformFee, true)}</strong>
+                                                        </div>
+                                                        <div className="breakdown-item">
+                                                            <span>Extra / Host Charges</span>
+                                                            <strong className="extra">{formatHostAmount(h.totalOtherCharges, true)}</strong>
+                                                        </div>
+                                                    </div>
+
+                                                    <button
+                                                        type="button"
+                                                        className="inspect-host-btn"
+                                                        onClick={() => setSelectedHostIncome(h)}
+                                                    >
+                                                        <Visibility sx={{ fontSize: 16 }} /> View Bookings
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </>
+                            ) : (
+                                <div className="host-earnings-empty">
+                                    <h3>No hosts found</h3>
+                                    <p>{query ? `No host matches "${hostEarningsSearch}".` : 'No host earnings data recorded yet.'}</p>
+                                </div>
+                            )}
+                        </div>
+                    );
+                })()}
+
                 {/* 4.5 ANALYSIS DASHBOARD VIEW */}
                 {
                     activeTab === "analysis" && (
@@ -2022,19 +2416,19 @@ const AdminDashboard = () => {
                                 {/* 1. Income & Revenue (Primary Priority - Financial Health) */}
                                 <div className="chart-card wide-chart">
                                     <h3>Income & Revenue Stream</h3>
-                                    <p>Monthly net income after 5% platform fee deduction.</p>
+                                    <p>Monthly net income after platform fee deduction.</p>
                                     <div className="income-stats-row">
                                         <div className="income-stat-box gross">
                                             <div className="stat-label">Gross Revenue</div>
-                                            <div className="stat-val">${stats.totalRevenue.toLocaleString()}</div>
+                                            <div className="stat-val">${Number(stats.totalRevenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                         </div>
                                         <div className="income-stat-box fee">
                                             <div className="stat-label">Platform Fee (5%)</div>
-                                            <div className="stat-val">-${stats.hostFeesCollected.toLocaleString()}</div>
+                                            <div className="stat-val">-${Number(stats.hostFeesCollected || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                         </div>
                                         <div className="income-stat-box net">
                                             <div className="stat-label">Net Income</div>
-                                            <div className="stat-val">${stats.netIncome.toLocaleString()}</div>
+                                            <div className="stat-val">${Number(stats.netIncome || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                                         </div>
                                     </div>
                                     {monthlyStats.length > 0 ? (
@@ -2248,7 +2642,7 @@ const AdminDashboard = () => {
                                     {selectedProperty.category} &bull; {selectedProperty.type} &bull; {selectedProperty.streetAddress ? `${selectedProperty.streetAddress}, ` : ''}{selectedProperty.city}, {selectedProperty.province}, {selectedProperty.country}
                                 </p>
                                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', fontSize: '13px', fontWeight: 600, color: 'var(--text-color)' }}>
-                                    <span style={{ color: 'var(--primary, #16a34a)' }}>${selectedProperty.price} / night</span>
+                                    <span style={{ color: 'var(--primary, #16a34a)' }}>${Number(selectedProperty.price || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / night</span>
                                     <span>&bull;</span>
                                     <span>{selectedProperty.guestCount} Guests</span>
                                     <span>&bull;</span>
@@ -2496,6 +2890,140 @@ const AdminDashboard = () => {
                         </DialogActions>
                     </form>
                 )}
+            </Dialog>
+
+            {/* Per-Host Income Breakdown Modal */}
+            <Dialog
+                open={Boolean(selectedHostIncome)}
+                onClose={() => setSelectedHostIncome(null)}
+                maxWidth="md"
+                fullWidth
+                PaperProps={{
+                    sx: {
+                        borderRadius: '16px',
+                        padding: '12px',
+                        backgroundColor: 'var(--card-bg)',
+                        color: 'var(--text-color)',
+                        border: '1px solid var(--border-color)'
+                    }
+                }}
+            >
+                <DialogTitle sx={{ fontWeight: '700', borderBottom: '1px solid var(--border-color)', pb: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>
+                        Host Income Breakdown — {selectedHostIncome ? `${selectedHostIncome.firstName || ''} ${selectedHostIncome.lastName || ''}`.trim() : ''}
+                    </span>
+                    <button
+                        onClick={() => setSelectedHostIncome(null)}
+                        style={{ background: 'none', border: 'none', fontSize: '22px', cursor: 'pointer', color: 'var(--secondary-text-color)' }}
+                    >
+                        &times;
+                    </button>
+                </DialogTitle>
+                {selectedHostIncome && (
+                    <DialogContent sx={{ pt: '20px !important', pb: 2 }}>
+                        <div className="host-modal-summary-grid">
+                            <div style={{ padding: '12px', borderRadius: '10px', background: 'var(--input-bg)', border: '1px solid var(--border-color)' }}>
+                                <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--secondary-text-color)', textTransform: 'uppercase' }}>Gross Revenue</div>
+                                <div style={{ fontSize: '18px', fontWeight: 800, marginTop: '4px' }}>{formatHostAmount(selectedHostIncome.grossRevenue)}</div>
+                            </div>
+                            <div style={{ padding: '12px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)' }}>
+                                <div style={{ fontSize: '11px', fontWeight: 700, color: '#ef4444', textTransform: 'uppercase' }}>Tax (GST)</div>
+                                <div style={{ fontSize: '18px', fontWeight: 800, color: '#ef4444', marginTop: '4px' }}>{formatHostAmount(selectedHostIncome.totalTax, true)}</div>
+                            </div>
+                            <div style={{ padding: '12px', borderRadius: '10px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.28)' }}>
+                                <div style={{ fontSize: '11px', fontWeight: 700, color: '#d97706', textTransform: 'uppercase' }}>Platform &amp; Extra Fees</div>
+                                <div style={{ fontSize: '18px', fontWeight: 800, color: '#d97706', marginTop: '4px' }}>
+                                    {formatHostAmount((selectedHostIncome.totalPlatformFee || 0) + (selectedHostIncome.totalOtherCharges || 0), true)}
+                                </div>
+                            </div>
+                            <div style={{ padding: '12px', borderRadius: '10px', background: 'rgba(34, 197, 94, 0.12)', border: '1px solid rgba(34, 197, 94, 0.35)' }}>
+                                <div style={{ fontSize: '11px', fontWeight: 700, color: '#16a34a', textTransform: 'uppercase' }}>Net Host Income</div>
+                                <div style={{ fontSize: '18px', fontWeight: 800, color: '#16a34a', marginTop: '4px' }}>{formatHostAmount(selectedHostIncome.netIncome)}</div>
+                            </div>
+                        </div>
+
+                        {selectedHostIncome.totalDiscounts > 0 && (
+                            <p style={{ fontSize: '12.5px', color: 'var(--secondary-text-color)', marginBottom: '12px' }}>
+                                Total promo discounts applied across bookings: <strong>${Number(selectedHostIncome.totalDiscounts || 0).toFixed(2)}</strong>
+                            </p>
+                        )}
+
+                        <h4 style={{ margin: '8px 0 12px', fontSize: '14px', fontWeight: 700 }}>
+                            Booking-by-Booking Breakdown ({selectedHostIncome.bookings?.length || 0})
+                        </h4>
+                        {selectedHostIncome.bookings && selectedHostIncome.bookings.length > 0 ? (
+                            <>
+                                <div className="host-modal-table-desktop">
+                                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
+                                        <thead>
+                                            <tr style={{ background: 'var(--input-bg)', textAlign: 'left', borderBottom: '1px solid var(--border-color)' }}>
+                                                <th style={{ padding: '10px' }}>Property</th>
+                                                <th style={{ padding: '10px' }}>Guest</th>
+                                                <th style={{ padding: '10px' }}>Status</th>
+                                                <th style={{ padding: '10px' }}>Gross</th>
+                                                <th style={{ padding: '10px' }}>Tax</th>
+                                                <th style={{ padding: '10px' }}>Platform</th>
+                                                <th style={{ padding: '10px' }}>Extra</th>
+                                                <th style={{ padding: '10px' }}>Net Income</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {selectedHostIncome.bookings.map((b) => (
+                                                <tr key={b._id} style={{ borderBottom: '1px solid var(--border-color)' }}>
+                                                    <td style={{ padding: '10px' }}>
+                                                        <strong>{b.listingTitle}</strong>
+                                                        {b.invoiceRef && <div style={{ fontSize: '11px', color: 'var(--secondary-text-color)' }}>#{b.invoiceRef}</div>}
+                                                    </td>
+                                                    <td style={{ padding: '10px' }}>{b.guestName}</td>
+                                                    <td style={{ padding: '10px' }}>
+                                                        <span className={`status-badge-table ${b.status}`}>{String(b.status).toUpperCase()}</span>
+                                                    </td>
+                                                    <td style={{ padding: '10px' }}>{formatHostAmount(b.grossAmount)}</td>
+                                                    <td style={{ padding: '10px', color: '#ef4444' }}>{formatHostAmount(b.taxAmount, true)}</td>
+                                                    <td style={{ padding: '10px', color: '#ef4444' }}>{formatHostAmount(b.platformFeeAmount, true)}</td>
+                                                    <td style={{ padding: '10px', color: '#d97706' }}>{formatHostAmount(b.otherCharges, true)}</td>
+                                                    <td style={{ padding: '10px', color: '#16a34a', fontWeight: 700 }}>{formatHostAmount(b.netIncome)}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="host-modal-cards-mobile">
+                                    {selectedHostIncome.bookings.map((b) => (
+                                        <div key={b._id} className="mobile-booking-income-card">
+                                            <div className="card-head">
+                                                <div>
+                                                    <strong>{b.listingTitle}</strong>
+                                                    <div style={{ fontSize: '11.5px', color: 'var(--secondary-text-color)' }}>
+                                                        {b.guestName}{b.invoiceRef ? ` · #${b.invoiceRef}` : ''}
+                                                    </div>
+                                                </div>
+                                                <span className={`status-badge-table ${b.status}`}>{String(b.status).toUpperCase()}</span>
+                                            </div>
+                                            <div className="card-rows">
+                                                <div className="row-pair"><span>Gross</span><strong>{formatHostAmount(b.grossAmount)}</strong></div>
+                                                <div className="row-pair"><span>Tax</span><strong style={{ color: '#ef4444' }}>{formatHostAmount(b.taxAmount, true)}</strong></div>
+                                                <div className="row-pair"><span>Platform</span><strong style={{ color: '#ef4444' }}>{formatHostAmount(b.platformFeeAmount, true)}</strong></div>
+                                                <div className="row-pair"><span>Extra</span><strong style={{ color: '#d97706' }}>{formatHostAmount(b.otherCharges, true)}</strong></div>
+                                            </div>
+                                            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px dashed var(--border-color)', paddingTop: '6px', fontWeight: 700 }}>
+                                                <span>Net Host Income</span>
+                                                <span style={{ color: '#16a34a' }}>{formatHostAmount(b.netIncome)}</span>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </>
+                        ) : (
+                            <p style={{ color: 'var(--secondary-text-color)', padding: '16px 0' }}>No bookings recorded for this host yet.</p>
+                        )}
+                    </DialogContent>
+                )}
+                <DialogActions sx={{ px: 3, pb: 2 }}>
+                    <Button onClick={() => setSelectedHostIncome(null)} variant="outlined" sx={{ textTransform: 'none' }}>
+                        Close
+                    </Button>
+                </DialogActions>
             </Dialog>
     </div>
     )

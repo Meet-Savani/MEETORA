@@ -13,6 +13,8 @@ const { autoCompleteBookings } = require('../utils/bookingHelper');
 const { authenticate } = require('../middleware/auth');
 const { isAdmin } = require('../middleware/authorize');
 const { logAdminAction } = require('../middleware/auditLog');
+const { invalidateListingsCache } = require('../utils/listingsCache');
+const { parseCouponDay, cleanupExpiredCoupons } = require('../utils/couponHelper');
 
 router.use(authenticate, isAdmin);
 
@@ -47,10 +49,12 @@ router.get("/stats", async (req, res) => {
             categoryMap[cat] = (categoryMap[cat] || 0) + (booking.totalPrice || 0);
         }
 
-        const categoryStats = Object.keys(categoryMap).map(name => ({
-            name,
-            value: categoryMap[name]
-        }));
+        const categoryStats = Object.keys(categoryMap)
+            .map(name => ({
+                name,
+                value: categoryMap[name]
+            }))
+            .sort((a, b) => b.value - a.value);
 
         // Monthly Booking counts
         const monthlyStats = Array(12).fill(0).map((_, i) => ({ month: new Date(2026, i, 1).toLocaleString('default', { month: 'short' }), bookings: 0, revenue: 0, netRevenue: 0 }));
@@ -96,8 +100,11 @@ router.get("/stats", async (req, res) => {
         const twoMonthsAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
 
         const calcGrowth = (current, previous) => {
+            if (current === 0 && previous === 0) return 0;
             if (previous === 0) return current > 0 ? 100 : 0;
-            return Math.round(((current - previous) / previous) * 1000) / 10;
+            const raw = ((current - previous) / previous) * 100;
+            const clamped = Math.min(100, Math.max(-100, raw));
+            return Math.round(clamped * 10) / 10;
         };
 
         const usersThisWeek = await User.countDocuments({ role: 'user', createdAt: { $gte: weekAgo } });
@@ -182,7 +189,7 @@ router.get("/stats", async (req, res) => {
 // 2. Get Users List
 router.get("/users", async (req, res) => {
     try {
-        const users = await User.find({}).select("-password");
+        const users = await User.find({}).select("-password").lean();
         return res.status(200).json({ users });
     } catch (error) {
         console.log(error);
@@ -331,7 +338,7 @@ router.patch("/users/:userId/verify", logAdminAction('TOGGLE_USER_ROLE', 'user')
 // 4. Get Properties List
 router.get("/properties", async (req, res) => {
     try {
-        const properties = await Listing.find({}).populate("creator");
+        const properties = await Listing.find({}).populate("creator", "firstName lastName email phone profileImagePath isVerified").lean();
         return res.status(200).json({ properties });
     } catch (error) {
         console.log(error);
@@ -356,6 +363,7 @@ router.patch("/properties/:listingId/approve", logAdminAction('PROPERTY_MODERATI
 
         listing.isApproved = action;
         await listing.save();
+        invalidateListingsCache();
 
         // Notify Creator
         await Notification.create({
@@ -383,6 +391,7 @@ router.patch("/properties/:listingId/feature", logAdminAction('TOGGLE_FEATURED',
 
         listing.isFeatured = !listing.isFeatured;
         await listing.save();
+        invalidateListingsCache();
 
         return res.status(200).json({ listing, message: `Listing featured toggled to ${listing.isFeatured}` });
     } catch (error) {
@@ -395,11 +404,11 @@ router.patch("/properties/:listingId/feature", logAdminAction('TOGGLE_FEATURED',
 router.get("/bookings", async (req, res) => {
     try {
         await autoCompleteBookings();
-        const bookings = await Booking.find({}).populate("customerId hostId listingId");
+        const bookings = await Booking.find({}).populate("customerId hostId listingId").lean();
         const bookingIds = bookings.map(b => b._id);
-        const reviews = await Review.find({ bookingId: { $in: bookingIds } });
+        const reviews = await Review.find({ bookingId: { $in: bookingIds } }).lean();
         const bookingsWithReviews = bookings.map(booking => {
-            const bObj = booking.toObject();
+            const bObj = { ...booking };
             bObj.guestReview = reviews.find(r => r.bookingId?.toString() === booking._id.toString() && r.reviewerType === "guest") || null;
             bObj.hostReview = reviews.find(r => r.bookingId?.toString() === booking._id.toString() && r.reviewerType === "host") || null;
             return bObj;
@@ -503,27 +512,10 @@ router.put("/settings", logAdminAction('UPDATE_SETTINGS', 'settings'), async (re
 // 11. Get Coupons
 router.get("/coupons", async (req, res) => {
     try {
-        // Auto-deactivate any coupons whose quantity/usage limit has been filled up or end date has fully passed
-        const now = new Date();
-        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+        // Auto-delete coupons whose end date has passed; keep limit-filled coupons visible until end date
+        await cleanupExpiredCoupons();
 
-        await Coupon.updateMany(
-            {
-                $or: [
-                    {
-                        usageLimit: { $ne: null },
-                        $expr: { $gte: ["$usageCount", "$usageLimit"] }
-                    },
-                    {
-                        endDate: { $lt: startOfToday }
-                    }
-                ],
-                isActive: true
-            },
-            { $set: { isActive: false } }
-        );
-
-        const coupons = await Coupon.find({}).sort({ createdAt: -1 });
+        const coupons = await Coupon.find({}).sort({ createdAt: -1 }).lean();
         return res.status(200).json({ coupons });
     } catch (error) {
         console.log(error);
@@ -539,6 +531,18 @@ router.post("/coupons", logAdminAction('CREATE_COUPON', 'coupon'), async (req, r
             return res.status(400).json({ message: "All coupon fields are required." });
         }
 
+        const parsedStart = parseCouponDay(startDate, false);
+        const parsedEnd = parseCouponDay(endDate, true);
+        if (!parsedStart || !parsedEnd) {
+            return res.status(400).json({ message: "Invalid start or end date." });
+        }
+        if (parsedEnd < parsedStart) {
+            return res.status(400).json({ message: "End date cannot be before start date." });
+        }
+        if (parsedEnd < new Date()) {
+            return res.status(400).json({ message: "End date cannot be in the past." });
+        }
+
         let parsedLimit = null;
         if (usageLimit !== undefined && usageLimit !== null && usageLimit !== "") {
             parsedLimit = Number(usageLimit);
@@ -550,6 +554,7 @@ router.post("/coupons", logAdminAction('CREATE_COUPON', 'coupon'), async (req, r
             }
         }
         
+        await cleanupExpiredCoupons();
         const existing = await Coupon.findOne({ code: code.toUpperCase() });
         if (existing) {
             return res.status(400).json({ message: "A coupon with this code already exists." });
@@ -598,6 +603,17 @@ router.put("/coupons/:couponId", logAdminAction('UPDATE_COUPON', 'coupon'), asyn
         if (discountValue !== undefined) coupon.discountValue = parseFloat(discountValue);
         if (startDate !== undefined) coupon.startDate = startDate;
         if (endDate !== undefined) coupon.endDate = endDate;
+
+        const finalStart = parseCouponDay(coupon.startDate, false);
+        const finalEnd = parseCouponDay(coupon.endDate, true);
+        if (!finalStart || !finalEnd || finalEnd < finalStart) {
+            return res.status(400).json({ message: "End date must be on or after start date." });
+        }
+        if (finalEnd < new Date()) {
+            await Coupon.findByIdAndDelete(coupon._id);
+            return res.status(400).json({ message: "Coupon end date has passed and it has been removed." });
+        }
+
         if (isActive !== undefined) coupon.isActive = Boolean(isActive);
         if (usageLimit !== undefined) {
             if (usageLimit === null || usageLimit === "") {
@@ -695,7 +711,7 @@ router.patch("/reports/:reportId", logAdminAction('RESOLVE_REPORT', 'report'), a
 // 17. Get Host Requests
 router.get("/host-requests", async (req, res) => {
     try {
-        const requests = await User.find({ hostRequestStatus: "pending" }).select("-password");
+        const requests = await User.find({ hostRequestStatus: "pending" }).select("-password").lean();
         return res.status(200).json({ requests });
     } catch (error) {
         console.log(error);
@@ -722,7 +738,10 @@ router.patch("/users/:userId/approve-host", logAdminAction('PROMOTE_HOST', 'user
             type: "promo"
         });
 
-        return res.status(200).json({ user, message: "Host application approved successfully." });
+        const userObj = user.toObject();
+        delete userObj.password;
+
+        return res.status(200).json({ user: userObj, message: "Host application approved successfully." });
     } catch (error) {
         console.log(error);
         return res.status(500).json({ message: "Internal Server Error", error: error.message });
@@ -747,7 +766,10 @@ router.patch("/users/:userId/reject-host", logAdminAction('REJECT_HOST', 'user')
             type: "promo"
         });
 
-        return res.status(200).json({ user, message: "Host application rejected." });
+        const userObj = user.toObject();
+        delete userObj.password;
+
+        return res.status(200).json({ user: userObj, message: "Host application rejected." });
     } catch (error) {
         console.log(error);
         return res.status(500).json({ message: "Internal Server Error", error: error.message });
@@ -761,7 +783,8 @@ router.get("/reviews", async (req, res) => {
             .populate("listingId", "title listingPhotoPaths city province country category type price")
             .populate("customerId", "firstName lastName email profileImagePath")
             .populate("hostId", "firstName lastName email")
-            .sort({ createdAt: -1 });
+            .sort({ createdAt: -1 })
+            .lean();
         return res.status(200).json({ reviews });
     } catch (error) {
         console.log(error);
@@ -774,6 +797,160 @@ router.delete("/reviews/:reviewId", async (req, res) => {
     return res.status(403).json({ 
         message: "Protected review: Admins and owners can only read reviews. Only the guest who authored the review can edit or delete it." 
     });
+});
+
+// 22. Per-Host Earnings & Net Income Breakdown (after platform fee, tax, and extra charges)
+router.get("/host-earnings", async (req, res) => {
+    try {
+        await autoCompleteBookings();
+
+        const [hosts, listings, bookings, settingsDoc] = await Promise.all([
+            User.find({ role: "host" }).select("firstName lastName email phone profileImagePath isVerified createdAt").lean(),
+            Listing.find({}).select("creator title category city province price isApproved").lean(),
+            Booking.find({ status: { $nin: ["cancelled", "rejected"] } })
+                .populate("listingId", "title category city province")
+                .populate("customerId", "firstName lastName email")
+                .sort({ createdAt: -1 })
+                .lean(),
+            Settings.findOne().lean(),
+        ]);
+
+        const settings = settingsDoc || { platformFeePercent: 5, hostFeePercent: 3, guestFeePercent: 0 };
+
+        const hostMap = new Map();
+        const ensureHostEntry = (hostObj, fallbackId) => {
+            const idStr = (hostObj?._id || fallbackId)?.toString();
+            if (!idStr) return null;
+            if (!hostMap.has(idStr)) {
+                hostMap.set(idStr, {
+                    hostId: idStr,
+                    firstName: hostObj?.firstName || "Property",
+                    lastName: hostObj?.lastName || "Host",
+                    email: hostObj?.email || "",
+                    phone: hostObj?.phone || "",
+                    profileImagePath: hostObj?.profileImagePath || "",
+                    isVerified: Boolean(hostObj?.isVerified),
+                    totalProperties: 0,
+                    totalBookings: 0,
+                    completedBookings: 0,
+                    grossRevenue: 0,
+                    totalTax: 0,
+                    totalPlatformFee: 0,
+                    totalHostFee: 0,
+                    totalOtherCharges: 0,
+                    totalDiscounts: 0,
+                    netIncome: 0,
+                    bookings: [],
+                });
+            }
+            return hostMap.get(idStr);
+        };
+
+        hosts.forEach((h) => ensureHostEntry(h, h._id));
+
+        // Count listings per host
+        for (const prop of listings) {
+            const creatorId = prop.creator?.toString();
+            if (!creatorId) continue;
+            const entry = hostMap.get(creatorId);
+            if (entry) {
+                entry.totalProperties += 1;
+            }
+        }
+
+        // Fetch any missing host profiles referenced by bookings
+        const missingHostIds = [];
+        for (const b of bookings) {
+            const hId = b.hostId?.toString();
+            if (hId && !hostMap.has(hId)) {
+                missingHostIds.push(hId);
+            }
+        }
+        if (missingHostIds.length > 0) {
+            const extraHosts = await User.find({ _id: { $in: missingHostIds } })
+                .select("firstName lastName email phone profileImagePath isVerified")
+                .lean();
+            extraHosts.forEach((h) => ensureHostEntry(h, h._id));
+        }
+
+        const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+        for (const b of bookings) {
+            const hId = b.hostId?.toString();
+            if (!hId) continue;
+            const entry = ensureHostEntry(null, hId);
+            if (!entry) continue;
+
+            const totalPrice = Number(b.totalPrice || 0);
+            const discountAmount = Number(b.discountAmount || 0);
+
+            let netRent = 0;
+            let taxAmount = 0;
+            let extraSurcharge = 0;
+
+            if (b.subTotal && Number(b.subTotal) > 0) {
+                netRent = Math.max(0, Number(b.subTotal) - discountAmount);
+                const expectedTax = round2(netRent * 0.18);
+                taxAmount = Math.min(totalPrice, expectedTax);
+                extraSurcharge = Math.max(0, round2(totalPrice - netRent - taxAmount));
+            } else {
+                netRent = round2(totalPrice / 1.18);
+                taxAmount = Math.max(0, round2(totalPrice - netRent));
+            }
+
+            const platformFeeRate = b.platformFeeRate !== undefined && b.platformFeeRate !== null ? Number(b.platformFeeRate) : Number(settings.platformFeePercent ?? 5);
+            const hostFeeRate = b.hostFeeRate !== undefined && b.hostFeeRate !== null ? Number(b.hostFeeRate) : Number(settings.hostFeePercent ?? 3);
+
+            const platformFeeAmount = b.platformFeeAmount !== undefined && b.platformFeeAmount !== null && Number(b.platformFeeAmount) > 0
+                ? Number(b.platformFeeAmount)
+                : round2(totalPrice * (platformFeeRate / 100));
+
+            const hostFeeAmount = b.hostFeeAmount !== undefined && b.hostFeeAmount !== null && Number(b.hostFeeAmount) > 0
+                ? Number(b.hostFeeAmount)
+                : round2(totalPrice * (hostFeeRate / 100));
+
+            const guestFeeAmount = Number(b.guestFeeAmount || 0);
+            const otherCharges = round2(hostFeeAmount + guestFeeAmount + extraSurcharge);
+            const netHostIncome = Math.max(0, round2(totalPrice - platformFeeAmount - taxAmount - otherCharges));
+
+            entry.totalBookings += 1;
+            if (b.status === "completed") entry.completedBookings += 1;
+            entry.grossRevenue = round2(entry.grossRevenue + totalPrice);
+            entry.totalTax = round2(entry.totalTax + taxAmount);
+            entry.totalPlatformFee = round2(entry.totalPlatformFee + platformFeeAmount);
+            entry.totalHostFee = round2(entry.totalHostFee + hostFeeAmount);
+            entry.totalOtherCharges = round2(entry.totalOtherCharges + otherCharges);
+            entry.totalDiscounts = round2(entry.totalDiscounts + discountAmount);
+            entry.netIncome = round2(entry.netIncome + netHostIncome);
+
+            entry.bookings.push({
+                _id: b._id,
+                invoiceRef: b.invoiceRef || "",
+                listingTitle: b.listingId?.title || "Property",
+                listingCity: b.listingId?.city || "",
+                guestName: b.customerId ? `${b.customerId.firstName || ""} ${b.customerId.lastName || ""}`.trim() : "Guest",
+                startDate: b.startDate,
+                endDate: b.endDate,
+                status: b.status,
+                grossAmount: totalPrice,
+                taxAmount,
+                platformFeeAmount,
+                hostFeeAmount,
+                otherCharges,
+                discountAmount,
+                netIncome: netHostIncome,
+            });
+        }
+
+        const hostEarnings = Array.from(hostMap.values()).sort(
+            (a, b) => b.netIncome - a.netIncome || b.grossRevenue - a.grossRevenue || b.totalProperties - a.totalProperties
+        );
+
+        return res.status(200).json({ hostEarnings, settings });
+    } catch (error) {
+        console.error("Error computing host earnings:", error);
+        return res.status(500).json({ message: "Internal Server Error", error: error.message });
+    }
 });
 
 module.exports = router;

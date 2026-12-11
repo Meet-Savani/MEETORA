@@ -13,6 +13,7 @@ import { apiFetch, apiPatch, openAuthenticatedPdf } from '../../utils/api';
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { calculateBookingNights } from '../../utils/bookingHelper';
+import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
 
 const ReservationList = () => {
     const navigate = useNavigate();
@@ -73,11 +74,15 @@ const ReservationList = () => {
         };
         window.addEventListener('focus', handleFocus);
         document.addEventListener('visibilitychange', handleFocus);
+        const unsubscribe = subscribeSync(() => {
+            getReservationList();
+        });
 
         return () => {
             clearInterval(pollInterval);
             window.removeEventListener('focus', handleFocus);
             document.removeEventListener('visibilitychange', handleFocus);
+            unsubscribe();
         };
     }, [userId]);
 
@@ -87,6 +92,7 @@ const ReservationList = () => {
 
             if (response.ok) {
                 dispatch(setToast({ message: `Reservation request ${newStatus === "accepted" ? "approved" : "rejected"} successfully.`, type: "success" }));
+                broadcastSync('BOOKING_UPDATED', { bookingId, status: newStatus });
                 getReservationList();
             } else {
                 const data = await response.json();
@@ -104,6 +110,7 @@ const ReservationList = () => {
             const response = await apiPatch(`/bookings/${reservationToCancel._id}/cancel`, { cancelledBy: "host" });
             if (response.ok) {
                 dispatch(setToast({ message: "Reservation cancelled and full refund initiated for guest.", type: "success" }));
+                broadcastSync('BOOKING_UPDATED', { bookingId: reservationToCancel._id, status: 'cancelled' });
                 setCancelModalOpen(false);
                 setReservationToCancel(null);
                 getReservationList();

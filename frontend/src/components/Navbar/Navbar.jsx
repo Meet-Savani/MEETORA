@@ -6,10 +6,11 @@ import { useSelector, useDispatch } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import { setLogout } from '../../redux/state';
 import { Select, MenuItem } from '@mui/material';
-import { setCurrency, loadCurrencyFromStorage, fetchRates } from '../../redux/currencySlice';
+import { setCurrency, fetchRates } from '../../redux/currencySlice';
 import ThemeToggle from '../ThemeToggle/ThemeToggle';
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
+import { apiPost } from '../../utils/api';
 
 const Navbar = ({ theme, setTheme }) => {
 
@@ -356,7 +357,8 @@ const Navbar = ({ theme, setTheme }) => {
                                     <Link to="/notifications">Notifications</Link>
                                     <Link to="/profile">Profile</Link>
                                     <Link to="/login" onClick={() => {
-                                        dispatch(setLogout())
+                                        apiPost('/auth/logout', {}).catch(() => {});
+                                        dispatch(setLogout());
                                     }}>Log Out</Link>
                                 </>
                             ) : (
@@ -377,7 +379,8 @@ const Navbar = ({ theme, setTheme }) => {
                                     <Link to="/notifications">Notifications</Link>
                                     <Link to="/profile">Profile</Link>
                                     <Link to="/login" onClick={() => {
-                                        dispatch(setLogout())
+                                        apiPost('/auth/logout', {}).catch(() => {});
+                                        dispatch(setLogout());
                                     }}>Log Out</Link>
                                 </>
                             )}
