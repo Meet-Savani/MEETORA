@@ -237,13 +237,32 @@ const BarChart = ({ data = [] }) => {
     const [hoveredIdx, setHoveredIdx] = useState(null);
     const maxVal = Math.max(...data.map(d => d.revenue), 100);
     const chartHeight = 160;
-    const chartWidth = 500;
-    const padding = 30;
+    const topOffset = 36;
+    const bottomPadding = 30;
+    const leftPad = 52;
+    const spacing = 38;
+    const barWidth = 22;
+    const chartWidth = Math.max(520, leftPad + data.length * spacing + 16);
+
+    const hoveredItem = hoveredIdx !== null ? data[hoveredIdx] : null;
+    const hoveredTooltip = hoveredItem ? (() => {
+        const x = leftPad + (hoveredIdx * spacing);
+        const barHeight = maxVal > 0 ? Math.max(0, (hoveredItem.revenue / maxVal) * chartHeight) : 0;
+        const y = topOffset + chartHeight - barHeight;
+        const tooltipText = `${hoveredItem.month}${hoveredItem.year ? ` ${hoveredItem.year}` : ''}: $${Number(hoveredItem.revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const tooltipWidth = Math.max(94, tooltipText.length * 6.2);
+        const tooltipX = Math.min(Math.max(4, x + barWidth / 2 - tooltipWidth / 2), chartWidth - tooltipWidth - 4);
+        const tooltipY = Math.max(4, y - 30);
+        return { tooltipText, tooltipWidth, tooltipX, tooltipY };
+    })() : null;
 
     return (
-        <div className="bar-chart-container" style={{ width: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+        <div
+            className="bar-chart-container"
+            style={{ width: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}
+        >
             <svg 
-                viewBox={`0 0 ${chartWidth} ${chartHeight + padding}`} 
+                viewBox={`0 0 ${chartWidth} ${topOffset + chartHeight + bottomPadding}`} 
                 preserveAspectRatio="xMidYMid meet"
                 style={{ width: '100%', height: 'auto', maxHeight: '220px', display: 'block', margin: '0 auto' }}
             >
@@ -260,7 +279,7 @@ const BarChart = ({ data = [] }) => {
 
                 {/* Y-axis gridlines */}
                 {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
-                    const y = chartHeight - (chartHeight * ratio) + 10;
+                    const y = topOffset + chartHeight - (chartHeight * ratio);
                     const val = Math.round(maxVal * ratio);
                     return (
                         <g key={idx}>
@@ -274,20 +293,26 @@ const BarChart = ({ data = [] }) => {
 
                 {/* Bars */}
                 {data.map((item, idx) => {
-                    const barWidth = 22;
-                    const spacing = (chartWidth - 60) / data.length;
-                    const x = 55 + (idx * spacing);
-                    const barHeight = (item.revenue / maxVal) * (chartHeight - 20);
-                    const y = chartHeight - barHeight + 10;
+                    const x = leftPad + (idx * spacing);
+                    const barHeight = maxVal > 0 ? Math.max(0, (item.revenue / maxVal) * chartHeight) : 0;
+                    const y = topOffset + chartHeight - barHeight;
                     const isHovered = hoveredIdx === idx;
 
                     return (
                         <g
-                            key={idx}
+                            key={`${item.year || 'y'}-${item.month}-${idx}`}
                             onMouseEnter={() => setHoveredIdx(idx)}
                             onMouseLeave={() => setHoveredIdx(null)}
                             style={{ cursor: 'pointer' }}
                         >
+                            {/* Full-height transparent hit target so $0 months hover smoothly */}
+                            <rect
+                                x={x - 5}
+                                y={topOffset}
+                                width={barWidth + 10}
+                                height={chartHeight}
+                                fill="transparent"
+                            />
                             <rect
                                 x={x}
                                 y={y}
@@ -297,39 +322,40 @@ const BarChart = ({ data = [] }) => {
                                 fill={isHovered ? "url(#barGradientHover)" : "url(#barGradientAdmin)"}
                                 style={{ transition: 'all 0.2s ease' }}
                             />
-                            {/* Hover Value Label Indicator */}
-                            {isHovered && (
-                                <g>
-                                    <rect
-                                        x={x - 24}
-                                        y={y - 30}
-                                        width={barWidth + 48}
-                                        height={22}
-                                        rx={4}
-                                        fill="var(--text-color, #1e293b)"
-                                    />
-                                    <text
-                                        x={x + barWidth / 2}
-                                        y={y - 15}
-                                        textAnchor="middle"
-                                        fill="var(--bg-color, #fff)"
-                                        style={{ fontSize: '10px', fontWeight: 'bold' }}
-                                    >
-                                        ${Number(item.revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                                    </text>
-                                </g>
-                            )}
                             <text
                                 x={x + barWidth / 2}
-                                y={chartHeight + 25}
+                                y={topOffset + chartHeight + 16}
                                 textAnchor="middle"
-                                style={{ fontSize: '10px', fill: 'var(--secondary-text-color)', fontWeight: 'bold' }}
+                                style={{ fontSize: '10px', fill: isHovered ? 'var(--primary-color, #22c55e)' : 'var(--secondary-text-color)', fontWeight: 'bold' }}
                             >
                                 {item.month}
                             </text>
                         </g>
                     );
                 })}
+
+                {/* Always render hover label on top of all bars */}
+                {hoveredTooltip && (
+                    <g style={{ pointerEvents: 'none' }}>
+                        <rect
+                            x={hoveredTooltip.tooltipX}
+                            y={hoveredTooltip.tooltipY}
+                            width={hoveredTooltip.tooltipWidth}
+                            height={22}
+                            rx={5}
+                            fill="var(--text-color, #1e293b)"
+                        />
+                        <text
+                            x={hoveredTooltip.tooltipX + hoveredTooltip.tooltipWidth / 2}
+                            y={hoveredTooltip.tooltipY + 14.5}
+                            textAnchor="middle"
+                            fill="var(--bg-color, #fff)"
+                            style={{ fontSize: '10px', fontWeight: 'bold' }}
+                        >
+                            {hoveredTooltip.tooltipText}
+                        </text>
+                    </g>
+                )}
             </svg>
         </div>
     );
@@ -361,6 +387,10 @@ const AdminDashboard = () => {
     const [propertyTypeStats, setPropertyTypeStats] = useState([]);
     const [propertyCategoryStats, setPropertyCategoryStats] = useState([]);
     const [monthlyStats, setMonthlyStats] = useState([]);
+    const [revenueYears, setRevenueYears] = useState([]);
+    const [monthlyStatsByYear, setMonthlyStatsByYear] = useState({});
+    const [yearlySummary, setYearlySummary] = useState({});
+    const [selectedRevenueYear, setSelectedRevenueYear] = useState('');
     const [users, setUsers] = useState([]);
     const [properties, setProperties] = useState([]);
     const [bookings, setBookings] = useState([]);
@@ -453,6 +483,17 @@ const AdminDashboard = () => {
             setPropertyTypeStats(statsData.propertyTypeStats || []);
             setPropertyCategoryStats(statsData.propertyCategoryStats || []);
             setMonthlyStats(statsData.monthlyStats || []);
+            const years = Array.isArray(statsData.revenueYears) ? statsData.revenueYears : [];
+            setRevenueYears(years);
+            setMonthlyStatsByYear(statsData.monthlyStatsByYear || {});
+            setYearlySummary(statsData.yearlySummary || {});
+            if (years.length > 0) {
+                const nowYear = new Date().getFullYear();
+                const autoYear = years.includes(nowYear) ? String(nowYear) : String(years[years.length - 1]);
+                setSelectedRevenueYear((prev) => (prev && years.includes(Number(prev)) ? prev : autoYear));
+            } else {
+                setSelectedRevenueYear('');
+            }
         }
         if (usersRes && usersRes.ok) {
             const usersData = await usersRes.json();
@@ -486,6 +527,17 @@ const AdminDashboard = () => {
                     setPropertyTypeStats(statsData.propertyTypeStats || []);
                     setPropertyCategoryStats(statsData.propertyCategoryStats || []);
                     setMonthlyStats(statsData.monthlyStats || []);
+                    const years = Array.isArray(statsData.revenueYears) ? statsData.revenueYears : [];
+                    setRevenueYears(years);
+                    setMonthlyStatsByYear(statsData.monthlyStatsByYear || {});
+                    setYearlySummary(statsData.yearlySummary || {});
+                    if (years.length > 0) {
+                        const nowYear = new Date().getFullYear();
+                        const autoYear = years.includes(nowYear) ? String(nowYear) : String(years[years.length - 1]);
+                        setSelectedRevenueYear((prev) => (prev && years.includes(Number(prev)) ? prev : autoYear));
+                    } else {
+                        setSelectedRevenueYear('');
+                    }
                 }).catch(() => {}),
                 apiFetch('/admin/users').then(async (res) => {
                     if (!res?.ok) return;
@@ -1276,30 +1328,13 @@ const AdminDashboard = () => {
                                         return (
                                             <div className="table-actions user-role-actions">
                                                 {u.role === 'host' ? (
-                                                    <>
-                                                        <button
-                                                            className="table-action-btn view-btn"
-                                                            style={{ background: 'rgba(34, 197, 94, 0.12)', color: '#16a34a', border: '1px solid rgba(34, 197, 94, 0.3)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontWeight: 600, fontSize: '12px' }}
-                                                            onClick={() => {
-                                                                const match = hostEarnings.find(h => h.hostId === u._id?.toString());
-                                                                if (match) {
-                                                                    setSelectedHostIncome(match);
-                                                                } else {
-                                                                    navigate('/admin/host-earnings');
-                                                                }
-                                                            }}
-                                                            title="Inspect host income breakdown"
-                                                        >
-                                                            Income
-                                                        </button>
-                                                        <button 
-                                                            className="role-action-btn demote-user-btn"
-                                                            onClick={() => handleRoleChangeRequest(u._id, 'user', fullName, 'host')}
-                                                            title="Convert role from Host to User"
-                                                        >
-                                                            Make User
-                                                        </button>
-                                                    </>
+                                                    <button 
+                                                        className="role-action-btn demote-user-btn"
+                                                        onClick={() => handleRoleChangeRequest(u._id, 'user', fullName, 'host')}
+                                                        title="Convert role from Host to User"
+                                                    >
+                                                        Make User
+                                                    </button>
                                                 ) : (
                                                     <button 
                                                         className="role-action-btn make-host-btn"
@@ -2414,29 +2449,76 @@ const AdminDashboard = () => {
 
                             <div className="analysis-charts-grid">
                                 {/* 1. Income & Revenue (Primary Priority - Financial Health) */}
-                                <div className="chart-card wide-chart">
-                                    <h3>Income & Revenue Stream</h3>
-                                    <p>Monthly net income after platform fee deduction.</p>
-                                    <div className="income-stats-row">
-                                        <div className="income-stat-box gross">
-                                            <div className="stat-label">Gross Revenue</div>
-                                            <div className="stat-val">${Number(stats.totalRevenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                {(() => {
+                                    const nowYear = new Date().getFullYear();
+                                    const defaultYear = revenueYears.includes(nowYear)
+                                        ? String(nowYear)
+                                        : (revenueYears.length > 0 ? String(revenueYears[revenueYears.length - 1]) : '');
+                                    const activeYearStr = selectedRevenueYear && revenueYears.includes(Number(selectedRevenueYear))
+                                        ? selectedRevenueYear
+                                        : defaultYear;
+                                    const activeYearNum = Number(activeYearStr);
+                                    const hasData = revenueYears.length > 0 && Boolean(activeYearStr);
+                                    const activeYearSummary = hasData
+                                        ? (yearlySummary[activeYearNum] || { revenue: 0, fee: 0, netIncome: 0 })
+                                        : { revenue: 0, fee: 0, netIncome: 0 };
+                                    const displayedMonthly = hasData
+                                        ? (monthlyStatsByYear[activeYearNum] || [])
+                                        : [];
+
+                                    return (
+                                        <div className="chart-card wide-chart">
+                                            <div className="income-chart-header">
+                                                <div>
+                                                    <h3>Income & Revenue Stream</h3>
+                                                    <p style={{ marginBottom: 0 }}>
+                                                        {hasData
+                                                            ? `Monthly net income after platform fee deduction (${activeYearStr}).`
+                                                            : 'Monthly net income after platform fee deduction.'}
+                                                    </p>
+                                                </div>
+                                                {hasData && (
+                                                    <div className="revenue-year-select-wrapper">
+                                                        <select
+                                                            className="revenue-year-select"
+                                                            aria-label="Select Revenue Year"
+                                                            value={activeYearStr}
+                                                            onChange={(e) => setSelectedRevenueYear(e.target.value)}
+                                                        >
+                                                            {revenueYears.map((yr) => (
+                                                                <option key={yr} value={String(yr)}>
+                                                                    {yr}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                        <KeyboardArrowDown className="revenue-select-arrow" />
+                                                    </div>
+                                                )}
+                                            </div>
+                                            <div className="income-stats-row">
+                                                <div className="income-stat-box gross">
+                                                    <div className="stat-label">Gross Revenue</div>
+                                                    <div className="stat-val">${Number(activeYearSummary.revenue || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                                </div>
+                                                <div className="income-stat-box fee">
+                                                    <div className="stat-label">Platform Fee (5%)</div>
+                                                    <div className="stat-val">-${Number(activeYearSummary.fee || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                                </div>
+                                                <div className="income-stat-box net">
+                                                    <div className="stat-label">Net Income</div>
+                                                    <div className="stat-val">${Number(activeYearSummary.netIncome || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                                                </div>
+                                            </div>
+                                            {displayedMonthly.length > 0 ? (
+                                                <BarChart
+                                                    data={displayedMonthly.map(m => ({ ...m, revenue: m.netRevenue }))}
+                                                />
+                                            ) : (
+                                                <p style={{ textAlign: 'center', color: '#888', padding: '40px 0' }}>No monthly data recorded yet.</p>
+                                            )}
                                         </div>
-                                        <div className="income-stat-box fee">
-                                            <div className="stat-label">Platform Fee (5%)</div>
-                                            <div className="stat-val">-${Number(stats.hostFeesCollected || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                                        </div>
-                                        <div className="income-stat-box net">
-                                            <div className="stat-label">Net Income</div>
-                                            <div className="stat-val">${Number(stats.netIncome || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
-                                        </div>
-                                    </div>
-                                    {monthlyStats.length > 0 ? (
-                                        <BarChart data={monthlyStats.map(m => ({ ...m, revenue: m.netRevenue }))} />
-                                    ) : (
-                                        <p style={{ textAlign: 'center', color: '#888', padding: '40px 0' }}>No monthly data recorded yet.</p>
-                                    )}
-                                </div>
+                                    );
+                                })()}
 
                                 {/* 2. User & Host Distribution */}
                                 <div className="chart-card">

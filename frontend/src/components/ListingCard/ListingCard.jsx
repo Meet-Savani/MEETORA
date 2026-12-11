@@ -10,7 +10,7 @@ import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 
 const ListingCard = ({
-    listingId, creator, listingPhotoPaths, city, province, category, type, price, title, isFeatured, startDate, endDate, totalPrice, booking,
+    listingId, creator, listingPhotoPaths, city, province, country, category, type, price, title, isFeatured, startDate, endDate, totalPrice, booking,
     avgRating: propAvgRating, reviewCount: propReviewCount, prioritizeImage = false
 }) => {
 
@@ -186,7 +186,7 @@ const ListingCard = ({
             <div className="card-header">
                 <div className="property-info">
                     {title && <h3 className="property-title">{title}</h3>}
-                    <p className="property-location">{city}, {province}</p>
+                    <p className="property-location">{[city, province, country].filter(Boolean).join(', ')}</p>
                 </div>
                 {ratingData && ratingData.reviewCount > 0 && Number(ratingData.avgRating) > 0 ? (
                     <div className="card-rating">

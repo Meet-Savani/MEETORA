@@ -56,15 +56,52 @@ router.get("/stats", async (req, res) => {
             }))
             .sort((a, b) => b.value - a.value);
 
-        // Monthly Booking counts
-        const monthlyStats = Array(12).fill(0).map((_, i) => ({ month: new Date(2026, i, 1).toLocaleString('default', { month: 'short' }), bookings: 0, revenue: 0, netRevenue: 0 }));
+        // Monthly Booking counts grouped by year (only include years that actually have data)
+        const currentYear = new Date().getFullYear();
+        const monthlyStatsByYear = {};
+        const yearlySummary = {};
+
         for (const b of bookings) {
             const date = b.createdAt ? new Date(b.createdAt) : new Date();
-            const m = isNaN(date.getMonth()) ? 0 : date.getMonth();
-            monthlyStats[m].bookings += 1;
-            monthlyStats[m].revenue += (b.totalPrice || 0);
-            monthlyStats[m].netRevenue += ((b.totalPrice || 0) - (b.hostFeeAmount || Math.round((b.totalPrice || 0) * 0.03)));
+            const yr = isNaN(date.getTime()) ? currentYear : date.getFullYear();
+            const m = isNaN(date.getTime()) ? 0 : date.getMonth();
+            const gross = b.totalPrice || 0;
+            const fee = b.hostFeeAmount || Math.round(gross * 0.03);
+            const net = gross - fee;
+
+            if (!monthlyStatsByYear[yr]) {
+                monthlyStatsByYear[yr] = Array(12).fill(0).map((_, i) => ({
+                    year: yr,
+                    monthIndex: i,
+                    month: new Date(yr, i, 1).toLocaleString('default', { month: 'short' }),
+                    bookings: 0,
+                    revenue: 0,
+                    fee: 0,
+                    netRevenue: 0
+                }));
+                yearlySummary[yr] = { year: yr, bookings: 0, revenue: 0, fee: 0, netIncome: 0 };
+            }
+
+            monthlyStatsByYear[yr][m].bookings += 1;
+            monthlyStatsByYear[yr][m].revenue += gross;
+            monthlyStatsByYear[yr][m].fee += fee;
+            monthlyStatsByYear[yr][m].netRevenue += net;
+
+            yearlySummary[yr].bookings += 1;
+            yearlySummary[yr].revenue += gross;
+            yearlySummary[yr].fee += fee;
+            yearlySummary[yr].netIncome += net;
         }
+
+        const revenueYears = Object.keys(yearlySummary)
+            .map(Number)
+            .filter((yr) => yearlySummary[yr].bookings > 0 || yearlySummary[yr].revenue > 0)
+            .sort((a, b) => a - b);
+
+        const defaultRevenueYear = revenueYears.includes(currentYear)
+            ? currentYear
+            : (revenueYears[revenueYears.length - 1] || currentYear);
+        const monthlyStats = revenueYears.length > 0 ? (monthlyStatsByYear[defaultRevenueYear] || []) : [];
 
         const allBookings = await Booking.find({});
         const bookingStatusMap = { pending: 0, accepted: 0, rejected: 0, cancelled: 0, completed: 0 };
@@ -175,6 +212,9 @@ router.get("/stats", async (req, res) => {
             categoryStats,
             userRoleStats,
             monthlyStats,
+            revenueYears,
+            monthlyStatsByYear,
+            yearlySummary,
             bookingStatusStats,
             propertyStatusStats,
             propertyTypeStats,
