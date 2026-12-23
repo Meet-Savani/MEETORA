@@ -258,8 +258,15 @@ router.get('/:listingId', optionalAuth, async (req, res) => {
         }
 
         const bookings = await Booking.find({ listingId, status: { $nin: ["cancelled", "rejected"] } });
-        const reviews = await Review.find({ listingId, reviewerType: "guest" }).populate("customerId", "firstName lastName profileImagePath");
-        return res.status(200).json({ listing, bookings, reviews, message: "Listing Details Fetched Successfully!" });
+        const reviews = await Review.find({ listingId, reviewerType: "guest" })
+            .sort({ createdAt: -1 })
+            .populate("customerId", "firstName lastName profileImagePath");
+        const reviewCount = reviews.length;
+        const totalRating = reviews.reduce((sum, r) => sum + Number(r.rating || 0), 0);
+        const avgRating = reviewCount > 0
+            ? Math.round((totalRating / reviewCount) * 10) / 10
+            : 0;
+        return res.status(200).json({ listing, bookings, reviews, avgRating, reviewCount, message: "Listing Details Fetched Successfully!" });
     } catch (error) {
         console.log(error);
         return res.status(500).json({ message: error.message || "Internal Server Error", error: error.message });

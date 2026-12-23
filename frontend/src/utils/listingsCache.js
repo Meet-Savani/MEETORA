@@ -17,7 +17,8 @@ const ensureSyncSubscription = (dispatch, storeGetState) => {
             event.type === 'LISTING_CREATED' ||
             event.type === 'PROPERTY_UPDATED' ||
             event.type === 'PROPERTY_MODERATED' ||
-            event.type === 'LISTING_UPDATED'
+            event.type === 'LISTING_UPDATED' ||
+            event.type === 'REVIEW_UPDATED'
         ) {
             cachedAt = 0;
             if (dispatch) {

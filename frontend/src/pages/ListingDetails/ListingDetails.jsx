@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import '../../styles/ListingDetails.scss'
 import { useParams, useNavigate } from 'react-router-dom';
 import { facilities } from '../../data';
@@ -20,6 +20,9 @@ import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { normalizeAmenities } from '../../utils/amenities';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
+import { subscribeSync } from '../../utils/syncEvents';
+
+const REVIEWS_PER_PAGE = 6;
 
 const resolvePhotoUrl = (photo) => {
     return resolveImageUrl(photo, '/assets/default.jpg');
@@ -35,6 +38,7 @@ const ListingDetails = () => {
     const [listing, setListing] = useState(null);
     const [bookings, setBookings] = useState([]);
     const [reviews, setReviews] = useState([]);
+    const [reviewsPage, setReviewsPage] = useState(1);
     const [editRangeId, setEditRangeId] = useState(null);
     const [bookingInProgress, setBookingInProgress] = useState(false);
     const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -163,8 +167,60 @@ const ListingDetails = () => {
     }
 
     useEffect(() => {
+        setReviewsPage(1);
         getListingDetails();
-    }, []);
+
+        const unsubscribe = subscribeSync((event) => {
+            if (!event?.type) return;
+            if (
+                event.type === 'REVIEW_UPDATED' ||
+                event.type === 'PROPERTY_UPDATED' ||
+                event.type === 'PROPERTY_MODERATED' ||
+                event.type === 'LISTING_UPDATED' ||
+                event.type === 'BOOKING_UPDATED'
+            ) {
+                const targetId = event.payload?.listingId;
+                if (!targetId || String(targetId) === String(listingId)) {
+                    getListingDetails();
+                }
+            }
+        });
+
+        const handleFocus = () => {
+            if (document.visibilityState === 'visible') {
+                getListingDetails();
+            }
+        };
+        window.addEventListener('focus', handleFocus);
+
+        return () => {
+            unsubscribe();
+            window.removeEventListener('focus', handleFocus);
+        };
+    }, [listingId]);
+
+    const ratingSummary = useMemo(() => {
+        const validReviews = Array.isArray(reviews) ? reviews : [];
+        const reviewCount = validReviews.length;
+        const total = validReviews.reduce((sum, r) => sum + Number(r?.rating || 0), 0);
+        const avgRating = reviewCount > 0
+            ? Math.round((total / reviewCount) * 10) / 10
+            : 0;
+        return { avgRating, reviewCount };
+    }, [reviews]);
+
+    const totalReviewPages = Math.max(1, Math.ceil(ratingSummary.reviewCount / REVIEWS_PER_PAGE));
+
+    useEffect(() => {
+        if (reviewsPage > totalReviewPages) {
+            setReviewsPage(totalReviewPages);
+        }
+    }, [reviewsPage, totalReviewPages]);
+
+    const paginatedReviews = useMemo(() => {
+        const startIdx = (reviewsPage - 1) * REVIEWS_PER_PAGE;
+        return reviews.slice(startIdx, startIdx + REVIEWS_PER_PAGE);
+    }, [reviews, reviewsPage]);
 
     // Booking Calendar 
     const defaultStart = new Date();
@@ -670,10 +726,10 @@ const ListingDetails = () => {
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '8px' }}>
                     <div className="title">
                         <h1>{listing.title}</h1>
-                        {reviews.length > 0 ? (
+                        {ratingSummary.reviewCount > 0 ? (
                             <div className="rating-info" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '8px', fontSize: '15px', fontWeight: '500', color: 'var(--text-color)', whiteSpace: 'nowrap', flexShrink: 0 }}>
                                 <Star sx={{ color: "#f59e0b", fontSize: 18, verticalAlign: 'middle' }} />
-                                <span>{(reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1)}</span>
+                                <span>{ratingSummary.avgRating.toFixed(1)}</span>
                                 <span style={{ color: 'var(--secondary-text-color)', margin: '0 2px' }}>•</span>
                                 <span
                                     style={{ textDecoration: 'underline', cursor: 'pointer', color: 'var(--secondary-text-color)', fontWeight: '600' }}
@@ -681,7 +737,7 @@ const ListingDetails = () => {
                                         document.getElementById("reviews-section")?.scrollIntoView({ behavior: 'smooth' });
                                     }}
                                 >
-                                    {reviews.length} {reviews.length === 1 ? 'review' : 'reviews'}
+                                    {ratingSummary.reviewCount} {ratingSummary.reviewCount === 1 ? 'review' : 'reviews'}
                                 </span>
                             </div>
                         ) : (
@@ -1048,49 +1104,159 @@ const ListingDetails = () => {
                 {/* Reviews Section */}
                 <hr />
                 <div id="reviews-section" className="reviews-section" style={{ padding: '20px 0' }}>
-                    <h2 style={{ fontSize: '22px', fontWeight: '700', marginBottom: '20px', color: 'var(--text-color)' }}>Guest Reviews ({reviews.length})</h2>
-                    {reviews.length > 0 ? (
-                        <div className="reviews-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '24px' }}>
-                            {reviews.map((rev) => {
-                                const guestPhoto = resolveImageUrl(rev.customerId?.profileImagePath, "/assets/default.jpg");
-                                return (
-                                    <div key={rev._id} className="review-card" style={{ padding: '20px', border: '1px solid var(--border-color, #edf2f7)', borderRadius: '12px', background: 'var(--card-bg, #fff)', color: 'var(--text-color)', boxShadow: '0 2px 8px rgba(0,0,0,0.02)' }}>
-                                        <div className="review-header" style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
-                                            <img 
-                                                src={guestPhoto} 
-                                                alt={rev.customerId?.firstName || "Guest"} 
-                                                className="reviewer-avatar" 
-                                                onError={(e) => { e.target.onerror = null; e.target.src = "/assets/default.jpg"; }} 
-                                                style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover' }} 
-                                            />
-                                            <div className="reviewer-info">
-                                                <h4 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: 'var(--text-color)' }}>{rev.customerId?.firstName || "Guest"} {rev.customerId?.lastName || ""}</h4>
-                                                <span className="review-date" style={{ fontSize: '12px', color: 'var(--secondary-text-color)' }}>{formatDateDDMMYYYY(rev.createdAt)}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+                        <h2 style={{ fontSize: '22px', fontWeight: '700', margin: 0, color: 'var(--text-color)', display: 'inline-flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                            <span>Guest Reviews ({ratingSummary.reviewCount})</span>
+                            {ratingSummary.reviewCount > 0 && (
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '16px', fontWeight: '600', color: 'var(--text-color)', background: 'rgba(245, 158, 11, 0.12)', padding: '4px 10px', borderRadius: '999px' }}>
+                                    <Star sx={{ color: "#f59e0b", fontSize: 17 }} />
+                                    {ratingSummary.avgRating.toFixed(1)}
+                                </span>
+                            )}
+                        </h2>
+                        {ratingSummary.reviewCount > REVIEWS_PER_PAGE && (
+                            <span style={{ fontSize: '13px', color: 'var(--secondary-text-color)', fontWeight: '500' }}>
+                                Showing {(reviewsPage - 1) * REVIEWS_PER_PAGE + 1}–{Math.min(reviewsPage * REVIEWS_PER_PAGE, ratingSummary.reviewCount)} of {ratingSummary.reviewCount} reviews
+                            </span>
+                        )}
+                    </div>
+                    {ratingSummary.reviewCount > 0 ? (
+                        <>
+                            <div className="reviews-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '24px' }}>
+                                {paginatedReviews.map((rev) => {
+                                    const guestPhoto = resolveImageUrl(rev.customerId?.profileImagePath, "/assets/default.jpg");
+                                    return (
+                                        <div key={rev._id} className="review-card" style={{ padding: '20px', border: '1px solid var(--border-color, #edf2f7)', borderRadius: '12px', background: 'var(--card-bg, #fff)', color: 'var(--text-color)', boxShadow: '0 2px 8px rgba(0,0,0,0.02)' }}>
+                                            <div className="review-header" style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+                                                <img 
+                                                    src={guestPhoto} 
+                                                    alt={rev.customerId?.firstName || "Guest"} 
+                                                    className="reviewer-avatar" 
+                                                    onError={(e) => { e.target.onerror = null; e.target.src = "/assets/default.jpg"; }} 
+                                                    style={{ width: '44px', height: '44px', borderRadius: '50%', objectFit: 'cover' }} 
+                                                />
+                                                <div className="reviewer-info">
+                                                    <h4 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: 'var(--text-color)' }}>{rev.customerId?.firstName || "Guest"} {rev.customerId?.lastName || ""}</h4>
+                                                    <span className="review-date" style={{ fontSize: '12px', color: 'var(--secondary-text-color)' }}>{formatDateDDMMYYYY(rev.createdAt)}</span>
+                                                </div>
+                                                <div className="review-stars" style={{ marginLeft: 'auto', display: 'flex', gap: '2px' }}>
+                                                    {[1, 2, 3, 4, 5].map((num) => (
+                                                        num <= Number(rev.rating || 0) ?
+                                                            <Star key={num} sx={{ color: "#f59e0b", fontSize: 16 }} /> :
+                                                            <StarBorder key={num} sx={{ color: "#ccc", fontSize: 16 }} />
+                                                    ))}
+                                                </div>
                                             </div>
-                                            <div className="review-stars" style={{ marginLeft: 'auto', display: 'flex', gap: '2px' }}>
-                                                {[1, 2, 3, 4, 5].map((num) => (
-                                                    num <= rev.rating ?
-                                                        <Star key={num} sx={{ color: "#f59e0b", fontSize: 16 }} /> :
-                                                        <StarBorder key={num} sx={{ color: "#ccc", fontSize: 16 }} />
-                                                ))}
-                                            </div>
+                                            <p className="review-comment" style={{ margin: 0, fontSize: '14px', color: 'var(--text-color)', lineHeight: '1.5', fontStyle: 'italic' }}>"{rev.comment}"</p>
+                                            {user && user._id !== rev.customerId?._id && (
+                                                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
+                                                    <button 
+                                                        className="report-review-btn"
+                                                        onClick={() => setReportState({ open: true, targetType: 'review', targetId: rev._id })}
+                                                        style={{ background: 'transparent', border: 'none', color: '#ef4444', fontSize: '12px', cursor: 'pointer', fontWeight: '600' }}
+                                                    >
+                                                        Report Review
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
-                                        <p className="review-comment" style={{ margin: 0, fontSize: '14px', color: 'var(--text-color)', lineHeight: '1.5', fontStyle: 'italic' }}>"{rev.comment}"</p>
-                                        {user && user._id !== rev.customerId?._id && (
-                                            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '10px' }}>
-                                                <button 
-                                                    className="report-review-btn"
-                                                    onClick={() => setReportState({ open: true, targetType: 'review', targetId: rev._id })}
-                                                    style={{ background: 'transparent', border: 'none', color: '#ef4444', fontSize: '12px', cursor: 'pointer', fontWeight: '600' }}
-                                                >
-                                                    Report Review
-                                                </button>
-                                            </div>
-                                        )}
-                                    </div>
-                                );
-                            })}
-                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            {totalReviewPages > 1 && (
+                                <div className="reviews-pagination" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '28px' }}>
+                                    <button
+                                        type="button"
+                                        disabled={reviewsPage === 1}
+                                        onClick={() => {
+                                            setReviewsPage((p) => Math.max(1, p - 1));
+                                            document.getElementById("reviews-section")?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                        }}
+                                        style={{
+                                            padding: '8px 14px',
+                                            borderRadius: '8px',
+                                            border: '1px solid var(--border-color, #e2e8f0)',
+                                            background: 'var(--card-bg, #fff)',
+                                            color: 'var(--text-color)',
+                                            fontWeight: '600',
+                                            fontSize: '13px',
+                                            cursor: reviewsPage === 1 ? 'not-allowed' : 'pointer',
+                                            opacity: reviewsPage === 1 ? 0.45 : 1
+                                        }}
+                                    >
+                                        Previous
+                                    </button>
+
+                                    {Array.from({ length: totalReviewPages }, (_, i) => i + 1).map((pageNum) => {
+                                        const showPage =
+                                            pageNum === 1 ||
+                                            pageNum === totalReviewPages ||
+                                            Math.abs(pageNum - reviewsPage) <= 1;
+                                        const showEllipsisBefore =
+                                            (pageNum === reviewsPage - 2 && pageNum > 1) ||
+                                            (pageNum === reviewsPage + 2 && pageNum < totalReviewPages);
+
+                                        if (showEllipsisBefore) {
+                                            return (
+                                                <span key={`ellipsis-${pageNum}`} style={{ padding: '0 4px', color: 'var(--secondary-text-color)' }}>
+                                                    …
+                                                </span>
+                                            );
+                                        }
+                                        if (!showPage) return null;
+
+                                        const isActive = pageNum === reviewsPage;
+                                        return (
+                                            <button
+                                                key={pageNum}
+                                                type="button"
+                                                onClick={() => {
+                                                    setReviewsPage(pageNum);
+                                                    document.getElementById("reviews-section")?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                                }}
+                                                style={{
+                                                    minWidth: '36px',
+                                                    height: '36px',
+                                                    padding: '0 10px',
+                                                    borderRadius: '8px',
+                                                    border: isActive ? '1px solid #f59e0b' : '1px solid var(--border-color, #e2e8f0)',
+                                                    background: isActive ? '#f59e0b' : 'var(--card-bg, #fff)',
+                                                    color: isActive ? '#fff' : 'var(--text-color)',
+                                                    fontWeight: '700',
+                                                    fontSize: '13px',
+                                                    cursor: 'pointer'
+                                                }}
+                                            >
+                                                {pageNum}
+                                            </button>
+                                        );
+                                    })}
+
+                                    <button
+                                        type="button"
+                                        disabled={reviewsPage === totalReviewPages}
+                                        onClick={() => {
+                                            setReviewsPage((p) => Math.min(totalReviewPages, p + 1));
+                                            document.getElementById("reviews-section")?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                        }}
+                                        style={{
+                                            padding: '8px 14px',
+                                            borderRadius: '8px',
+                                            border: '1px solid var(--border-color, #e2e8f0)',
+                                            background: 'var(--card-bg, #fff)',
+                                            color: 'var(--text-color)',
+                                            fontWeight: '600',
+                                            fontSize: '13px',
+                                            cursor: reviewsPage === totalReviewPages ? 'not-allowed' : 'pointer',
+                                            opacity: reviewsPage === totalReviewPages ? 0.45 : 1
+                                        }}
+                                    >
+                                        Next
+                                    </button>
+                                </div>
+                            )}
+                        </>
                     ) : (
                         <p className="no-reviews" style={{ fontStyle: 'italic', color: 'var(--secondary-text-color)', marginTop: '15px' }}>No guest reviews yet for this property.</p>
                     )}

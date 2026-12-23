@@ -9,6 +9,7 @@ import { apiPatch } from '../../utils/api';
 import { BACKEND_BASE_URL } from '../../config/constants';
 import { resolveImageUrl } from '../../utils/image';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
+import { subscribeSync } from '../../utils/syncEvents';
 
 const ListingCard = ({
     listingId, creator, listingPhotoPaths, city, province, country, category, type, price, title, isFeatured, startDate, endDate, totalPrice, booking,
@@ -69,7 +70,19 @@ const ListingCard = ({
             fetchRating();
         }
 
-        return () => { isMounted = false; };
+        const unsubscribe = subscribeSync((event) => {
+            if (event?.type === 'REVIEW_UPDATED') {
+                const targetId = event.payload?.listingId;
+                if (!targetId || String(targetId) === String(listingId)) {
+                    fetchRating();
+                }
+            }
+        });
+
+        return () => {
+            isMounted = false;
+            unsubscribe();
+        };
     }, [listingId, hasPreloadedRating, propAvgRating, propReviewCount]);
 
     const goToPrevSlide = () => {
@@ -189,10 +202,10 @@ const ListingCard = ({
                     {title && <h3 className="property-title">{title}</h3>}
                     <p className="property-location">{[city, province, country].filter(Boolean).join(', ')}</p>
                 </div>
-                {ratingData && ratingData.reviewCount > 0 && Number(ratingData.avgRating) > 0 ? (
+                {ratingData && Number(ratingData.reviewCount) > 0 && Number(ratingData.avgRating) > 0 ? (
                     <div className="card-rating">
                         <Star sx={{ color: "#f59e0b", fontSize: 16 }} />
-                        <span>{Number(ratingData.avgRating).toFixed(1)}</span>
+                        <span>{(Math.round(Number(ratingData.avgRating) * 10) / 10).toFixed(1)}</span>
                     </div>
                 ) : (
                     <div className="card-rating card-rating-none">
