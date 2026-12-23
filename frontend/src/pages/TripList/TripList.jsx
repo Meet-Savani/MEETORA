@@ -12,6 +12,7 @@ import { resolveImageUrl } from '../../utils/image';
 import { calculateBookingNights } from '../../utils/bookingHelper';
 import { broadcastSync, subscribeSync } from '../../utils/syncEvents';
 import { formatDateDDMMYYYY } from '../../utils/dateFormat';
+import ConfirmationModal from '../../components/ConfirmationModal/ConfirmationModal';
 
 const TripList = () => {
     const userId = useSelector((state) => state.user.user?._id);
@@ -26,6 +27,11 @@ const TripList = () => {
     const [selectedTrip, setSelectedTrip] = useState(null);
     const [rating, setRating] = useState(5);
     const [comment, setComment] = useState("");
+    const [reviewSubmitting, setReviewSubmitting] = useState(false);
+
+    // Modal state for Delete Review confirmation
+    const [deleteReviewModal, setDeleteReviewModal] = useState({ open: false, reviewId: null, bookingId: null });
+    const [deletingReview, setDeletingReview] = useState(false);
 
     // Modal state for Cancellations
     const [cancelModalOpen, setCancelModalOpen] = useState(false);
@@ -158,8 +164,24 @@ const TripList = () => {
     // Review submit handler (supports both creating and editing reviews)
     const handleSubmitReview = async (e) => {
         e.preventDefault();
-        if (!selectedTrip) return;
+        if (!selectedTrip || reviewSubmitting) return;
 
+        const trimmedComment = comment.trim();
+        if (!trimmedComment) {
+            dispatch(setToast({ message: "Please enter a review comment.", type: "error" }));
+            return;
+        }
+
+        const safeRating = Math.min(5, Math.max(1, Number(rating) || 5));
+        const listingId = selectedTrip.listingId?._id || selectedTrip.listingId;
+        const hostId = selectedTrip.hostId?._id || selectedTrip.hostId;
+
+        if (!editingReview && (!listingId || !hostId)) {
+            dispatch(setToast({ message: "Unable to submit review: missing listing or host information.", type: "error" }));
+            return;
+        }
+
+        setReviewSubmitting(true);
         try {
             let response;
             if (editingReview) {
@@ -168,17 +190,17 @@ const TripList = () => {
                 response = await apiPut(endpoint, {
                     reviewId,
                     bookingId: selectedTrip._id,
-                    listingId: selectedTrip.listingId?._id || selectedTrip.listingId,
-                    rating,
-                    comment
+                    listingId,
+                    rating: safeRating,
+                    comment: trimmedComment
                 });
             } else {
                 response = await apiPost('/reviews/create', {
-                    listingId: selectedTrip.listingId._id || selectedTrip.listingId,
+                    listingId,
                     customerId: userId,
-                    hostId: selectedTrip.hostId._id || selectedTrip.hostId,
-                    rating,
-                    comment,
+                    hostId,
+                    rating: safeRating,
+                    comment: trimmedComment,
                     reviewerType: "guest",
                     bookingId: selectedTrip._id
                 });
@@ -189,6 +211,7 @@ const TripList = () => {
                     message: editingReview ? "Review updated successfully!" : "Thank you for your review!", 
                     type: "success" 
                 }));
+                broadcastSync('REVIEW_UPDATED', { bookingId: selectedTrip._id, listingId });
                 setReviewModalOpen(false);
                 setEditingReview(null);
                 setComment("");
@@ -202,17 +225,34 @@ const TripList = () => {
         } catch (error) {
             console.error(error);
             dispatch(setToast({ message: "Error saving review.", type: "error" }));
+        } finally {
+            setReviewSubmitting(false);
         }
     };
 
-    // Delete review handler (Author only)
-    const handleDeleteReview = async (reviewId, bookingId) => {
-        if (!window.confirm("Are you sure you want to delete your review?")) return;
+    // Open delete review confirmation modal (Author only)
+    const handleDeleteReview = (reviewId, bookingId) => {
+        setDeleteReviewModal({ open: true, reviewId: reviewId || null, bookingId: bookingId || null });
+    };
+
+    // Execute review deletion after modal confirmation
+    const confirmDeleteReview = async () => {
+        if (deletingReview) return;
+        const { reviewId, bookingId } = deleteReviewModal;
+        if (!reviewId && !bookingId) {
+            setDeleteReviewModal({ open: false, reviewId: null, bookingId: null });
+            dispatch(setToast({ message: "Unable to delete review: missing review identifier.", type: "error" }));
+            return;
+        }
+
+        setDeletingReview(true);
         try {
             const endpoint = reviewId ? `/reviews/${reviewId}` : '/reviews';
             const response = await apiDelete(endpoint, { reviewId, bookingId });
             if (response.ok) {
                 dispatch(setToast({ message: "Review deleted successfully.", type: "success" }));
+                broadcastSync('REVIEW_UPDATED', { bookingId });
+                setDeleteReviewModal({ open: false, reviewId: null, bookingId: null });
                 getTripList();
             } else {
                 const data = await response.json().catch(() => ({}));
@@ -221,6 +261,8 @@ const TripList = () => {
         } catch (error) {
             console.error(error);
             dispatch(setToast({ message: "Error deleting review.", type: "error" }));
+        } finally {
+            setDeletingReview(false);
         }
     };
 
@@ -496,8 +538,8 @@ const TripList = () => {
                                                             onClick={() => {
                                                                 setSelectedTrip(trip);
                                                                 setEditingReview(trip.guestReview);
-                                                                setRating(trip.guestReview.rating);
-                                                                setComment(trip.guestReview.comment);
+                                                                setRating(trip.guestReview.rating || 5);
+                                                                setComment(trip.guestReview.comment || "");
                                                                 setReviewModalOpen(true);
                                                             }}>
                                                             <Edit sx={{ fontSize: 12 }} /> Edit
@@ -505,7 +547,7 @@ const TripList = () => {
                                                         <button 
                                                             type="button"
                                                             className="delete"
-                                                            onClick={() => handleDeleteReview(trip.guestReview._id, trip._id)}>
+                                                            onClick={() => handleDeleteReview(trip.guestReview._id || trip.guestReview.id, trip._id)}>
                                                             <Delete sx={{ fontSize: 12 }} /> Delete
                                                         </button>
                                                     </div>
@@ -617,14 +659,30 @@ const TripList = () => {
                                 />
                             </div>
                             <div className="modal-actions">
-                                <button type="button" className="modal-cancel-btn" onClick={() => { setReviewModalOpen(false); setEditingReview(null); }}>Cancel</button>
-                                <button type="submit" className="modal-confirm-btn">{editingReview ? "Save Changes" : "Submit Review"}</button>
+                                <button type="button" className="modal-cancel-btn" disabled={reviewSubmitting} onClick={() => { setReviewModalOpen(false); setEditingReview(null); }}>Cancel</button>
+                                <button type="submit" className="modal-confirm-btn" disabled={reviewSubmitting}>
+                                    {reviewSubmitting ? "Saving..." : (editingReview ? "Save Changes" : "Submit Review")}
+                                </button>
                             </div>
                         </form>
                     </div>
                 </div>,
                 document.body
             )}
+
+            {/* Confirmation Modal for Deleting Reviews */}
+            <ConfirmationModal
+                open={deleteReviewModal.open}
+                title="Delete Review"
+                message="Are you sure you want to delete your review? This action cannot be undone."
+                type="confirm"
+                onConfirm={confirmDeleteReview}
+                onCancel={() => {
+                    if (!deletingReview) {
+                        setDeleteReviewModal({ open: false, reviewId: null, bookingId: null });
+                    }
+                }}
+            />
         </div>
     )
 }

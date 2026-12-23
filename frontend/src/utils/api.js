@@ -69,7 +69,10 @@ export const apiPut = (path, body) => apiFetch(path, {
     body: body instanceof FormData ? body : JSON.stringify(body),
 });
 
-export const apiDelete = (path) => apiFetch(path, { method: 'DELETE' });
+export const apiDelete = (path, body) => apiFetch(path, {
+    method: 'DELETE',
+    ...(body !== undefined ? { body: body instanceof FormData ? body : JSON.stringify(body) } : {}),
+});
 
 export const openAuthenticatedPdf = async (path) => {
     const response = await apiFetch(path);
