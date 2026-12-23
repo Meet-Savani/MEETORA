@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import '../../styles/List.scss'
 import Loader from '../../components/Loader/Loader';
 import { useDispatch, useSelector } from 'react-redux';
@@ -71,6 +72,35 @@ const TripList = () => {
             unsubscribe();
         };
     }, [userId]);
+
+    // Lock background scroll & support Escape key while any modal is open
+    useEffect(() => {
+        if (!cancelModalOpen && !reviewModalOpen) return;
+
+        const prevOverflow = document.body.style.overflow;
+        const prevHtmlOverflow = document.documentElement.style.overflow;
+        document.body.style.overflow = 'hidden';
+        document.documentElement.style.overflow = 'hidden';
+
+        const handleKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                if (reviewModalOpen) {
+                    setReviewModalOpen(false);
+                    setEditingReview(null);
+                }
+                if (cancelModalOpen) {
+                    setCancelModalOpen(false);
+                }
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+
+        return () => {
+            document.body.style.overflow = prevOverflow;
+            document.documentElement.style.overflow = prevHtmlOverflow;
+            window.removeEventListener('keydown', handleKeyDown);
+        };
+    }, [cancelModalOpen, reviewModalOpen]);
 
     // Tab categories filter
     const now = new Date();
@@ -540,9 +570,9 @@ const TripList = () => {
             </div>
 
             {/* Custom Modal for Cancellations */}
-            {cancelModalOpen && (
-                <div className="custom-modal-overlay">
-                    <div className="custom-modal">
+            {cancelModalOpen && createPortal(
+                <div className="custom-modal-overlay" onClick={() => setCancelModalOpen(false)}>
+                    <div className="custom-modal" onClick={(e) => e.stopPropagation()}>
                         <h2>Cancel Booking</h2>
                         <p>Are you sure you want to cancel your stay at <strong>{tripToCancel?.listingId?.title}</strong>?</p>
                         <p className="refund-notice">A full refund of {formatPrice(tripToCancel?.totalPrice)} will be processed back to your original payment method.</p>
@@ -551,13 +581,14 @@ const TripList = () => {
                             <button className="modal-confirm-btn" onClick={handleCancelTrip}>Confirm Cancellation</button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
 
             {/* Custom Modal for Reviews */}
-            {reviewModalOpen && (
-                <div className="custom-modal-overlay">
-                    <div className="custom-modal review-modal">
+            {reviewModalOpen && createPortal(
+                <div className="custom-modal-overlay" onClick={() => { setReviewModalOpen(false); setEditingReview(null); }}>
+                    <div className="custom-modal review-modal" onClick={(e) => e.stopPropagation()}>
                         <h2>{editingReview ? "Edit Your Review" : "Rate & Review Stay"}</h2>
                         <p>{editingReview ? "Update your experience for " : "Share your experience at "}<strong>{selectedTrip?.listingId?.title}</strong></p>
                         <form onSubmit={handleSubmitReview}>
@@ -591,7 +622,8 @@ const TripList = () => {
                             </div>
                         </form>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     )

@@ -104,6 +104,8 @@ main:has(.admin-dashboard-page) {
 }
 
 /* Hardware-accelerated entrance animation for all main view layouts */
+/* Note: avoid `will-change: transform` and `forwards` with transform so
+   position: fixed modals/overlays stay anchored to the viewport, not the top of the page. */
 main,
 .home-page,
 .listing-details,
@@ -111,8 +113,7 @@ main,
 .profile-edit-page,
 .list,
 .reservation-list {
-  animation: fadeInPage 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-  will-change: transform, opacity;
+  animation: fadeInPage 0.6s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes fadeInPage {
@@ -123,7 +124,7 @@ main,
 
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 

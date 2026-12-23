@@ -52,3 +52,5 @@ Thumbs.db
 # Multer stored items / Uploaded files
 backend/public/uploads/*
 !backend/public/uploads/.gitkeep
+
+/screenshots 
